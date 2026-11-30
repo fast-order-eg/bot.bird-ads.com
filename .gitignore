@@ -24,6 +24,9 @@ public/uploads/*
 !public/uploads/.gitkeep
 !public/uploads/hisham2026/
 !public/uploads/hisham2026/*
+!public/uploads/deja_hegab/
+!public/uploads/deja_hegab/*/
+!public/uploads/deja_hegab/*/*
 
 # Logs & Temp
 *.log

@@ -1,4 +1,6 @@
 import fetch from 'node-fetch';
+import fs from 'fs';
+import path from 'path';
 import { Op } from 'sequelize';
 import { CONFIG } from '../config.js';
 import User from '../models/User.js';
@@ -9,6 +11,21 @@ import MessengerConversation from '../models/MessengerConversation.js';
 import Message from '../models/Message.js';
 import { GoogleAuth } from 'google-auth-library';
 import { notifyControlGroup } from './botController.js';
+import { executeVertexAI } from '../services/queueService.js';
+
+// تجميع الرسائل السريعة المتتالية في الماسنجر لنفس العميل قبل استدعاء الذكاء الاصطناعي
+const messengerAggregator = new Map();
+const MESSENGER_AGGREGATION_DELAY_MS = 3200;
+
+function normalizeArabicText(text) {
+    if (!text) return '';
+    return String(text)
+        .toLowerCase()
+        .trim()
+        .replace(/[أإآ]/g, 'ا')
+        .replace(/ة/g, 'ه')
+        .replace(/ى/g, 'ي');
+}
 
 // الـ Verify Token اللي بنستخدمه مع ميتا
 const VERIFY_TOKEN = 'lina_messenger_verify_2024';
@@ -94,19 +111,22 @@ export async function handleWebhook(req, res) {
                     continue;
                 }
                 
-                // تجاهل الـ read و delivery events
-                if (!event.message?.text && !event.postback?.payload && !event.message?.quick_reply?.payload) continue;
+                // استخراج المرفقات المدعومة (صور أو رسائل صوتية) وتجاهل أحداث القراءة والتسليم الفارغة
+                const rawAttachments = Array.isArray(event.message?.attachments) ? event.message.attachments : [];
+                const attachments = rawAttachments.filter(
+                    att => (att.type === 'image' || att.type === 'audio') && att.payload?.url
+                );
+
+                if (!event.message?.text && !event.postback?.payload && !event.message?.quick_reply?.payload && attachments.length === 0) continue;
 
                 const senderId = event.sender.id;
                 const messageText = event.message?.text || event.postback?.title || '';
                 const quickReplyPayload = event.message?.quick_reply?.payload || event.postback?.payload || null;
-                console.log(`💬 [Messenger] Message from ${senderId}: "${messageText}"${quickReplyPayload ? ` [Payload: ${quickReplyPayload}]` : ''}`);
+                console.log(`💬 [Messenger] Message from ${senderId}: "${messageText}"${attachments.length ? ` [${attachments.length} attachment(s)]` : ''}${quickReplyPayload ? ` [Payload: ${quickReplyPayload}]` : ''}`);
 
-                try {
-                    await processMessengerMessage(pageId, senderId, messageText, null, quickReplyPayload);
-                } catch (err) {
+                processMessengerMessage(pageId, senderId, messageText, null, quickReplyPayload, attachments).catch(err => {
                     console.error(`[Messenger] Error processing message from ${senderId}:`, err);
-                }
+                });
             }
         }
     }
@@ -325,12 +345,159 @@ async function replyToComment(commentId, message, accessToken) {
 }
 
 // ======================================================
+// دوال مساعدة للذكاء الاصطناعي في الماسنجر (تجميع، وسائط، صور، أوردرات)
+// ======================================================
+async function aggregateMessengerInput(pageId, senderId, messageText, attachments = []) {
+    const aggKey = `${pageId}_${senderId}`;
+    const cleanText = (messageText || '').trim();
+    const existing = messengerAggregator.get(aggKey);
+
+    if (existing) {
+        if (cleanText) existing.texts.push(cleanText);
+        if (attachments.length > 0) existing.attachments.push(...attachments);
+        clearTimeout(existing.timer);
+        existing.timer = setTimeout(() => {
+            messengerAggregator.delete(aggKey);
+            existing.resolve({
+                skipped: false,
+                text: existing.texts.join('\n'),
+                attachments: existing.attachments
+            });
+        }, MESSENGER_AGGREGATION_DELAY_MS);
+        console.log(`📥 [Messenger Aggregator] Batched rapid message for ${senderId} (${existing.texts.length} texts, ${existing.attachments.length} media)`);
+        return { skipped: true };
+    }
+
+    return await new Promise((resolve) => {
+        const entry = {
+            texts: cleanText ? [cleanText] : [],
+            attachments: [...attachments],
+            resolve,
+            timer: setTimeout(() => {
+                messengerAggregator.delete(aggKey);
+                resolve({
+                    skipped: false,
+                    text: entry.texts.join('\n'),
+                    attachments: entry.attachments
+                });
+            }, MESSENGER_AGGREGATION_DELAY_MS)
+        };
+        messengerAggregator.set(aggKey, entry);
+    });
+}
+
+async function fetchMediaAsInlineParts(attachments = []) {
+    const parts = [];
+    const maxItems = 4;
+    const maxBytes = 8 * 1024 * 1024;
+
+    for (const att of attachments.slice(0, maxItems)) {
+        const url = att?.payload?.url;
+        if (!url) continue;
+        try {
+            const res = await fetch(url);
+            if (!res.ok) continue;
+            const arrayBuf = await res.arrayBuffer();
+            if (arrayBuf.byteLength === 0 || arrayBuf.byteLength > maxBytes) continue;
+
+            const headerMime = (res.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+            let mimeType = headerMime;
+            if (!mimeType || mimeType === 'application/octet-stream') {
+                mimeType = att.type === 'audio' ? 'audio/mp4' : 'image/jpeg';
+            }
+
+            parts.push({
+                inline_data: {
+                    mime_type: mimeType,
+                    data: Buffer.from(arrayBuf).toString('base64')
+                }
+            });
+        } catch (err) {
+            console.warn('[Messenger Media] Failed to fetch attachment:', err.message);
+        }
+    }
+    return parts;
+}
+
+function sanitizeReplyImages(images) {
+    if (!Array.isArray(images)) return [];
+    const publicRoot = path.resolve(process.cwd(), 'public');
+    const clean = [];
+    const seen = new Set();
+
+    for (const imgPath of images) {
+        if (typeof imgPath !== 'string') continue;
+        const normalized = imgPath.trim().replace(/\\/g, '/');
+        if (!normalized.startsWith('/uploads/') || normalized.includes('..')) continue;
+        const fullPath = path.resolve(publicRoot, normalized.slice(1));
+        if (!fullPath.startsWith(publicRoot) || !fs.existsSync(fullPath)) continue;
+        if (!seen.has(normalized)) {
+            seen.add(normalized);
+            clean.push(normalized);
+        }
+        if (clean.length >= 6) break;
+    }
+    return clean;
+}
+
+function cleanMarkdownLinks(text) {
+    if (!text) return '';
+    return text.replace(/\[([^\]]*?)\]\(([^)]+?)\)/g, (match, label, url) => {
+        const cleanLabel = label.trim();
+        const cleanUrl = url.trim();
+        if (cleanLabel === cleanUrl || cleanUrl.includes(cleanLabel)) {
+            return cleanUrl;
+        }
+        return `${cleanLabel}: ${cleanUrl}`;
+    });
+}
+
+function buildGeminiContents(history, currentParts) {
+    const contents = [];
+    for (const msg of history) {
+        const role = msg.role === 'model' ? 'model' : 'user';
+        const txt = (msg.content || '').trim();
+        if (!txt) continue;
+        const last = contents[contents.length - 1];
+        if (last && last.role === role) {
+            last.parts.push({ text: txt });
+        } else {
+            contents.push({ role, parts: [{ text: txt }] });
+        }
+    }
+
+    const last = contents[contents.length - 1];
+    if (last && last.role === 'user') {
+        last.parts.push(...currentParts);
+    } else {
+        contents.push({ role: 'user', parts: currentParts });
+    }
+    return contents;
+}
+
+async function handleMessengerOrderCompleted(userId, page, conversation, orderData) {
+    try {
+        const summaryObj = {
+            pageId: page.pageId,
+            pageName: page.pageName,
+            senderId: conversation.senderId,
+            senderName: conversation.senderName,
+            completedAt: new Date().toISOString(),
+            ...orderData
+        };
+        await conversation.update({ summary: JSON.stringify(summaryObj) });
+        console.log(`🎉 [Messenger Order Completed] Page="${page.pageName}" Customer="${conversation.senderName}" (${conversation.senderId}):`, JSON.stringify(orderData));
+    } catch (err) {
+        console.error('[Messenger Order Completed] Error saving order summary:', err.message);
+    }
+}
+
+// ======================================================
 // الدالة الرئيسية لمعالجة الرسائل والرد عليها بالـ AI
 // ======================================================
-async function processMessengerMessage(pageId, senderId, messageText, commentId = null, quickReplyPayload = null) {
+async function processMessengerMessage(pageId, senderId, messageText, commentId = null, quickReplyPayload = null, attachments = []) {
     // 1. جيب بيانات الصفحة من قاعدة البيانات
-    const { Op } = await import('sequelize');
-    const page = await MessengerPage.findOne({ where: { [Op.or]: [{ pageId }, { instagramId: pageId } ], isActive: true } });
+    const page = await MessengerPage.findOne({ where: { [Op.or]: [{ pageId }, { instagramId: pageId }], isActive: true } });
     if (!page) {
         console.warn(`[Messenger] No active page found for pageId: ${pageId}`);
         return;
@@ -340,9 +507,19 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
     const activeAcc = await getNextActiveAccount(pageId);
     const accessToken = activeAcc ? activeAcc.accessToken : page.accessToken;
 
-    // إرسال علامة "يكتب الآن..." فوراً
+    let finalMessageText = messageText || '';
+    let finalAttachments = Array.isArray(attachments) ? attachments : [];
+
+    // تجميع الرسائل السريعة المتتالية في وضع الذكاء الاصطناعي (عدا الكومنتات والأزرار)
+    if (page.replyMode === 'ai' && !commentId && !quickReplyPayload) {
+        const aggResult = await aggregateMessengerInput(pageId, senderId, finalMessageText, finalAttachments);
+        if (aggResult.skipped) return;
+        finalMessageText = aggResult.text;
+        finalAttachments = aggResult.attachments;
+    }
+
+    // إرسال علامة "يكتب الآن..." فوراً بعد تجميع الرسائل
     sendMessengerAction(senderId, 'typing_on', accessToken);
-    // تكرار إرسال العلامة كل 8 ثواني عشان ماتختفيش لو الرد اتأخر
     const typingInterval = setInterval(() => {
         sendMessengerAction(senderId, 'typing_on', accessToken);
     }, 8000);
@@ -353,6 +530,9 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
             where: { pageId, senderId },
             defaults: { UserId: userId, pageId, senderId, messageCount: 0, is_handoff: false }
         });
+        if (!created) {
+            await conversation.reload();
+        }
 
         // إذا كان الموظف قد تدخل، نوقف الرد
         if (conversation.is_handoff) {
@@ -371,7 +551,7 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
             }
         }
 
-        const cleanMsg = (messageText || '').trim().toLowerCase();
+        const cleanMsg = (finalMessageText || '').trim().toLowerCase();
         const isRequestingImages = quickReplyPayload === 'VIEW_FIXED_IMAGES' || 
                                    cleanMsg === '📸 عرض الصور' || 
                                    cleanMsg.includes('عرض الصور') || 
@@ -391,7 +571,6 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
                 await executeWithFailover(pageId, (tok) => sendMessengerReply(senderId, 'عفواً، لا توجد صور إضافية متوفرة حالياً.', tok));
             }
             await conversation.update({ messageCount: conversation.messageCount + 1, lastMessageAt: new Date() });
-            clearInterval(typingInterval);
             return;
         }
 
@@ -415,7 +594,6 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
                         await executeWithFailover(pageId, (tok) => sendMessengerImage(senderId, button.responseImage, tok));
                     }
                     await conversation.update({ messageCount: conversation.messageCount + 1, lastMessageAt: new Date() });
-                    clearInterval(typingInterval);
                     return;
                 }
             } catch (btnErr) {
@@ -504,7 +682,6 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
                     await conversation.update({ lastMessageAt: new Date() });
                 }
             }
-            clearInterval(typingInterval);
             return;
         }
 
@@ -521,33 +698,53 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
             }
         }
 
-        // 4. حدّث عدد الرسائل وتاريخ آخر رسالة
+        // 4. تجهيز المرفقات (صور أو رسائل صوتية) إن وجدت
+        const mediaParts = finalAttachments.length > 0 ? await fetchMediaAsInlineParts(finalAttachments) : [];
+        const hasImages = finalAttachments.some(a => a.type === 'image');
+        const hasAudio = finalAttachments.some(a => a.type === 'audio');
+        const mediaTags = [hasImages ? '[أرسلت العميلة صورة]' : '', hasAudio ? '[أرسلت العميلة رسالة صوتية]' : ''].filter(Boolean).join(' ');
+        const savedUserContent = [finalMessageText.trim(), mediaTags].filter(Boolean).join('\n');
+        if (!savedUserContent && mediaParts.length === 0) return;
+
+        // 5. حدّث عدد الرسائل وتاريخ آخر رسالة
         await conversation.update({
             messageCount: conversation.messageCount + 1,
             lastMessageAt: new Date()
         });
 
-        // 5. احفظ الرسالة في جدول الرسائل
+        // 6. احفظ الرسالة في جدول الرسائل
         const conversationId = `msng_${pageId}_${senderId}`;
         await Message.create({
             UserId: userId,
             remoteJid: conversationId,
             role: 'user',
-            content: messageText
+            content: savedUserContent || '[مرفق]'
         });
 
-        // 6. استدعي الـ AI للرد
-        let aiReply = await callVertexAIForMessenger(userId, senderId, messageText, conversationId);
+        // 7. استدعي الـ AI للرد
+        const aiResult = await callVertexAIForMessenger(
+            userId,
+            senderId,
+            savedUserContent,
+            conversationId,
+            mediaParts,
+            conversation.senderName,
+            page.pageName
+        );
 
-        if (aiReply) {
+        if (aiResult) {
             // Check for AI Handoff trigger
-            if (aiReply.includes('[HANDOFF]')) {
+            if (aiResult.handoff || (aiResult.text && aiResult.text.includes('[HANDOFF]'))) {
                 console.log(`🤖 [AI Handoff] AI decided to transfer conversation ${senderId} to human.`);
                 await conversation.update({ is_handoff: true });
                 
                 const handoffMessage = "عفواً، سأقوم بتحويلك الآن لأحد ممثلي خدمة العملاء للرد على استفسارك بدقة. يرجى الانتظار لحين الرد عليك.";
                 await Message.create({ UserId: userId, remoteJid: conversationId, role: 'model', content: handoffMessage });
-                await executeWithFailover(pageId, (tok) => sendMessengerReply(senderId, handoffMessage, tok));
+                if (commentId) {
+                    await executeWithFailover(pageId, (tok) => sendPrivateReplyToComment(commentId, handoffMessage, tok));
+                } else {
+                    await executeWithFailover(pageId, (tok) => sendMessengerReply(senderId, handoffMessage, tok));
+                }
                 
                 // Notify WhatsApp Control Group
                 try {
@@ -560,30 +757,37 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
                 return;
             }
 
-            // FIX: Clean up Markdown links [text](url) -> url (if text is similar) to prevent duplication in Messenger
-            aiReply = aiReply.replace(/\[([^\]]*?)\]\(([^)]+?)\)/g, (match, text, url) => {
-                const cleanText = text.trim();
-                const cleanUrl = url.trim();
-                if (cleanText === cleanUrl || cleanUrl.includes(cleanText)) {
-                    return cleanUrl;
+            const finalReplyText = cleanMarkdownLinks(aiResult.text || '');
+            const validImages = sanitizeReplyImages(aiResult.images || []);
+
+            if (finalReplyText) {
+                // 8. احفظ رد الـ AI
+                await Message.create({
+                    UserId: userId,
+                    remoteJid: conversationId,
+                    role: 'model',
+                    content: finalReplyText
+                });
+
+                // 9. ابعت الرد للعميل على الماسنجر
+                if (commentId) {
+                    const privRes = await executeWithFailover(pageId, (tok) => sendPrivateReplyToComment(commentId, finalReplyText, tok));
+                    if (validImages.length > 0 && privRes?.recipient_id) {
+                        await executeWithFailover(pageId, (tok) => sendMessengerImages(privRes.recipient_id, validImages, tok));
+                    }
+                } else {
+                    await executeWithFailover(pageId, (tok) => sendMessengerReply(senderId, finalReplyText, tok));
+                    if (validImages.length > 0) {
+                        await new Promise(r => setTimeout(r, 600));
+                        await executeWithFailover(pageId, (tok) => sendMessengerImages(senderId, validImages, tok));
+                    }
                 }
-                return `${cleanText}: ${cleanUrl}`;
-            });
+            } else if (!commentId && validImages.length > 0) {
+                await executeWithFailover(pageId, (tok) => sendMessengerImages(senderId, validImages, tok));
+            }
 
-            // 7. احفظ رد الـ AI
-            await Message.create({
-                UserId: userId,
-                remoteJid: conversationId,
-                role: 'model',
-                content: aiReply
-            });
-
-            // 8. ابعت الرد للعميل على الماسنجر
-            if (commentId) {
-                // دايماً استخدم ميزة Private Reply المخصصة للكومنتات لأي كومنت
-                await executeWithFailover(pageId, (tok) => sendPrivateReplyToComment(commentId, aiReply, tok));
-            } else {
-                await executeWithFailover(pageId, (tok) => sendMessengerReply(senderId, aiReply, tok));
+            if (aiResult.order_completed && aiResult.order_data) {
+                await handleMessengerOrderCompleted(userId, page, conversation, aiResult.order_data);
             }
         }
     } finally {
@@ -594,7 +798,7 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
 // ======================================================
 // استدعاء Vertex AI خصيصاً للماسنجر
 // ======================================================
-async function callVertexAIForMessenger(userId, senderId, userText, conversationId) {
+async function callVertexAIForMessenger(userId, senderId, userText, conversationId, mediaParts = [], senderName = null, pageName = null) {
     try {
         // جيب التعليمات المفعّلة لهذا المستخدم
         const allInstructions = await Instruction.findAll({
@@ -602,15 +806,27 @@ async function callVertexAIForMessenger(userId, senderId, userText, conversation
             order: [['order', 'ASC'], ['createdAt', 'DESC']]
         });
 
-        const normalizeText = (text) => text ? text.toLowerCase().trim() : "";
-        const userQuery = normalizeText(userText);
+        // جيب آخر 12 رسالة كـ context
+        const historySaved = await Message.findAll({
+            where: { UserId: userId, remoteJid: conversationId },
+            order: [['createdAt', 'DESC']],
+            limit: 12
+        });
 
-        // فلتر التعليمات بنفس منطق الواتساب
+        // استبعد الرسالة الحالية المحفوظة للتو لتفادي تكرارها
+        const priorMessages = historySaved
+            .filter((msg, idx) => !(idx === 0 && msg.role === 'user' && msg.content === userText))
+            .reverse();
+
+        const recentHistoryText = priorMessages.slice(-4).map(m => m.content).join(' ');
+        const combinedQuery = normalizeArabicText(`${userText} ${recentHistoryText}`);
+
+        // فلتر التعليمات بنفس منطق الواتساب مع تطبيع الحروف العربية
         let filteredInstructions = allInstructions.filter(inst => {
             if (inst.type === 'global') return true;
             if (inst.keywords) {
-                const keywords = inst.keywords.split(',').map(k => normalizeText(k));
-                return keywords.some(k => k.length > 2 && userQuery.includes(k));
+                const keywords = inst.keywords.split(',').map(k => normalizeArabicText(k));
+                return keywords.some(k => k.length >= 2 && combinedQuery.includes(k));
             }
             return false;
         });
@@ -622,69 +838,104 @@ async function callVertexAIForMessenger(userId, senderId, userText, conversation
 
         // ابني الـ system prompt
         let systemInstructions = filteredInstructions.map(inst => inst.content).join('\n\n---\n\n');
-        
+
+        if (pageName || senderName) {
+            systemInstructions += `\n\n📌 **بيانات المحادثة الحالية:**\n`;
+            if (pageName) systemInstructions += `- اسم الصفحة: ${pageName}\n`;
+            if (senderName && senderName !== 'عميل') systemInstructions += `- اسم العميل على فيسبوك: ${senderName}\n`;
+        }
+
+        const useStructuredJson = systemInstructions.includes('/uploads/') ||
+            systemInstructions.includes('STRUCTURED_MESSENGER_JSON') ||
+            systemInstructions.includes('order_data');
+
         // Strict anti-hallucination and handoff instruction
         systemInstructions += '\n\n💡 **تعليمات صارمة جداً (يمنع مخالفتها):**\n';
         systemInstructions += '1. أنت مساعد ذكي وملتزم جداً بالتعليمات والبيانات المتوفرة لك فقط.\n';
         systemInstructions += '2. إذا سألك العميل عن أي سؤال أو "سعر" لا يوجد إجابته في السياق الحالي، يمنع منعاً باتاً تأليف أي إجابة من خيالك.\n';
-        systemInstructions += '3. إذا شعرت بالارتباك أو طلب العميل التحدث لموظف بشري، يجب عليك الرد بكلمة واحدة فقط وهي بالضبط: [HANDOFF]\n';
-        systemInstructions += '4. لا تكتب أي كلام آخر مع كلمة [HANDOFF].\n';
 
-        // جيب آخر 10 رسائل كـ context
-        const historySaved = await Message.findAll({
-            where: { UserId: userId, remoteJid: conversationId },
-            order: [['createdAt', 'DESC']],
-            limit: 10
-        });
-        const history = historySaved.reverse();
+        if (useStructuredJson) {
+            systemInstructions += '3. يجب أن يكون ردك دائماً بصيغة JSON صالحة وحصرية بهذا الشكل:\n';
+            systemInstructions += '{"text": "الرد النصي للعميل", "images": ["/uploads/..."], "handoff": false, "order_completed": false, "order_data": null}\n';
+            systemInstructions += '4. إذا احتجت إرسال صور للعميل، ضع مسارات الصور المطابقة بالضبط من التعليمات داخل المصفوفة "images" (وإلا اجعلها []).\n';
+            systemInstructions += '5. إذا اكتمل الأوردر وتأكدت كل البيانات المطلوبة، اجعل "order_completed": true واملأ "order_data" ككائن يحتوي على (customer_name, phones, governorate, address, quantity, codes, products_price, shipping_price, total_price, account_name).\n';
+            systemInstructions += '6. إذا شعرت بالارتباك أو طلب العميل التحدث لموظف بشري أو اشتكى من أوردر قديم، اجعل "handoff": true و"text": "".\n';
+        } else {
+            systemInstructions += '3. إذا شعرت بالارتباك أو طلب العميل التحدث لموظف بشري، يجب عليك الرد بكلمة واحدة فقط وهي بالضبط: [HANDOFF]\n';
+            systemInstructions += '4. لا تكتب أي كلام آخر مع كلمة [HANDOFF].\n';
+        }
 
-        const historyText = history.map(msg =>
-            `${msg.role === 'user' ? 'العميل' : 'المساعد'}: ${msg.content}`
-        ).join('\n');
+        const currentParts = [];
+        if (userText && userText.trim()) {
+            currentParts.push({ text: userText.trim() });
+        } else if (mediaParts.length > 0) {
+            currentParts.push({ text: 'أرسلت العميلة هذه الصورة أو الرسالة الصوتية، افحصها بدقة ورد عليها حسب التعليمات.' });
+        }
+        if (mediaParts.length > 0) {
+            currentParts.push(...mediaParts);
+        }
 
-        const prompt = `${systemInstructions}\n\nسياق المحادثة السابقة:\n${historyText}\n\nالعميل: ${userText}\nالمساعد:`;
-
-        const url = CONFIG.getVertexUrl ? CONFIG.getVertexUrl() : `https://aiplatform.googleapis.com/v1/projects/${CONFIG.PROJECT_ID}/locations/global/publishers/google/models/${CONFIG.MODEL_NAME}:generateContent`;
+        const contents = buildGeminiContents(priorMessages, currentParts);
 
         const payload = {
-            contents: [{ role: "user", parts: [{ text: prompt }] }],
+            contents,
+            system_instruction: {
+                parts: [{ text: systemInstructions }]
+            },
             generationConfig: {
-                temperature: 0.1, // Very low temperature to prevent hallucination
+                temperature: 0.15,
                 topK: 20,
-                topP: 0.8,
-                maxOutputTokens: 1024,
+                topP: 0.85,
+                maxOutputTokens: 4096,
+                ...(useStructuredJson ? { responseMimeType: 'application/json' } : {})
             }
         };
 
-        // Initialize auth with Service Account credentials
-        const auth = new GoogleAuth({
-            keyFilename: CONFIG.GOOGLE_CREDENTIALS || process.env.GOOGLE_APPLICATION_CREDENTIALS || 'trim-bot-486500-h8-4b614b18f7c0.json',
-            scopes: ['https://www.googleapis.com/auth/cloud-platform']
-        });
+        const response = await executeVertexAI(payload);
+        const data = await response.json();
+        const rawReply = data.candidates?.[0]?.content?.parts?.[0]?.text || null;
+        if (!rawReply) return null;
 
-        const client = await auth.getClient();
-        const accessToken = await client.getAccessToken();
-
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: {
-                'Content-Type': 'application/json',
-                'Authorization': `Bearer ${accessToken.token}`
-            },
-            body: JSON.stringify(payload)
-        });
-
-        if (!response.ok) {
-            const errText = await response.text();
-            throw new Error(`Vertex API Error: ${response.status} ${errText}`);
+        if (!useStructuredJson) {
+            return {
+                text: rawReply,
+                images: [],
+                handoff: rawReply.includes('[HANDOFF]'),
+                order_completed: false,
+                order_data: null
+            };
         }
 
-        const data = await response.json();
-        return data.candidates?.[0]?.content?.parts?.[0]?.text || null;
+        try {
+            const cleanJson = rawReply.replace(/^```json\s*/i, '').replace(/\s*```$/i, '').trim();
+            const parsed = JSON.parse(cleanJson);
+            return {
+                text: parsed.text || parsed.reply || '',
+                images: Array.isArray(parsed.images) ? parsed.images : [],
+                handoff: Boolean(parsed.handoff) || (typeof parsed.text === 'string' && parsed.text.includes('[HANDOFF]')),
+                order_completed: Boolean(parsed.order_completed),
+                order_data: parsed.order_data || null
+            };
+        } catch (parseErr) {
+            console.warn('[Messenger] Failed to parse structured JSON reply, falling back to plain text:', parseErr.message);
+            return {
+                text: rawReply,
+                images: [],
+                handoff: rawReply.includes('[HANDOFF]'),
+                order_completed: false,
+                order_data: null
+            };
+        }
 
     } catch (err) {
         console.error('[Messenger] Vertex AI Error:', err);
-        return 'عذراً، حدث خطأ مؤقت. يرجى المحاولة مرة أخرى.';
+        return {
+            text: 'عذراً، حدث خطأ مؤقت. يرجى المحاولة مرة أخرى.',
+            images: [],
+            handoff: false,
+            order_completed: false,
+            order_data: null
+        };
     }
 }
 
@@ -929,11 +1180,15 @@ export async function getPages(req, res) {
                     fbUserName: acc.fbUserName,
                     fbUserPicture: acc.fbUserPicture,
                     isSystemUser: Boolean(acc.isSystemUser),
-                    status: acc.status,
+                    status: 'active',
                     isActive: acc.isActive,
-                    lastError: acc.lastError,
+                    lastError: null,
                     pagesCount: 0,
-                    pagesNames: []
+                    pagesNames: [],
+                    activePages: 0,
+                    checkpointPages: 0,
+                    errorPages: 0,
+                    pageErrors: []
                 });
             }
             const item = accountsMap.get(key);
@@ -941,8 +1196,40 @@ export async function getPages(req, res) {
             if (acc.pageName && !item.pagesNames.includes(acc.pageName)) {
                 item.pagesNames.push(acc.pageName);
             }
-            if (acc.status === 'checkpoint') item.status = 'checkpoint';
             if (!acc.isActive) item.isActive = false;
+
+            if (acc.status === 'active') {
+                item.activePages++;
+            } else if (acc.status === 'checkpoint') {
+                item.checkpointPages++;
+                if (acc.lastError) item.pageErrors.push(`${acc.pageName}: ${acc.lastError}`);
+            } else if (acc.status === 'error') {
+                item.errorPages++;
+                if (acc.lastError) item.pageErrors.push(`${acc.pageName}: ${acc.lastError}`);
+            }
+
+            // تفضيل صورة البروفايل الحقيقية للحساب
+            if (acc.fbUserPicture && acc.fbUserPicture.includes('platform-lookaside')) {
+                item.fbUserPicture = acc.fbUserPicture;
+            }
+        }
+
+        // تقييم الحالة الإجمالية للحساب بذكاء
+        for (const item of accountsMap.values()) {
+            if (item.checkpointPages > 0 && item.activePages === 0) {
+                item.status = 'checkpoint';
+                item.lastError = item.pageErrors[0] || 'الحساب مقفول سيلفي / تأكيد هوية';
+            } else if (item.errorPages > 0 && item.activePages === 0) {
+                item.status = 'error';
+                item.lastError = item.pageErrors[0] || 'انتهت صلاحية الجلسة، يرجى إعادة الربط';
+            } else {
+                item.status = 'active';
+                if (item.pageErrors.length > 0) {
+                    item.lastError = `⚠️ الحساب شغال على (${item.activePages}) صفحات، لكن يحتاج إعادة ربط لصفحة (${item.pageErrors.map(e => e.split(':')[0]).join('، ')})`;
+                } else {
+                    item.lastError = null;
+                }
+            }
         }
 
         const connectedAccounts = Array.from(accountsMap.values());
@@ -1895,7 +2182,10 @@ export async function checkFbUserStatus(req, res) {
                     anyFailed = true;
                     const code = fbData.error.code;
                     const subcode = fbData.error.error_subcode;
-                    const st = (code === 190 || subcode === 459 || subcode === 460 || subcode === 463 || subcode === 467) ? 'checkpoint' : 'error';
+                    const errStr = JSON.stringify(fbData.error).toLowerCase();
+                    // Checkpoint هو فقط لما يطلب فيسبوك تسجيل الدخول لفك السيلفي / تأكيد الهوية (subcode 459)
+                    const isCp = subcode === 459 || errStr.includes('checkpoint') || errStr.includes('cannot access the app');
+                    const st = isCp ? 'checkpoint' : 'error';
                     lastErrorMsg = fbData.error.message;
                     overallStatus = st;
                     await acc.update({ status: st, lastError: fbData.error.message });
