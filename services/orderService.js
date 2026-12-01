@@ -3,35 +3,32 @@ import MessengerOrder from '../models/MessengerOrder.js';
 import OrderWebhookConfig from '../models/OrderWebhookConfig.js';
 import MessengerConversation from '../models/MessengerConversation.js';
 
-// جدول المحافظات الرسمي المطابق لموقع أوردر سيف (27 محافظة)
+// جدول المحافظات الرسمي المطابق لمتجر Dejastore على أوردر سيف (24 محافظة مفعلة)
 export const DEFAULT_ORDERSAIF_GOVERNORATES = [
-    { id: 841, name: 'القاهرة', price: 60 },
-    { id: 842, name: 'الجيزة', price: 60 },
-    { id: 843, name: 'الإسكندرية', price: 60 },
-    { id: 844, name: 'البحيرة', price: 60 },
-    { id: 845, name: 'الغربية', price: 60 },
-    { id: 846, name: 'كفر الشيخ', price: 60 },
-    { id: 847, name: 'المنوفية', price: 60 },
-    { id: 848, name: 'القليوبية', price: 60 },
-    { id: 849, name: 'الشرقية', price: 60 },
-    { id: 850, name: 'دمياط', price: 60 },
-    { id: 851, name: 'بورسعيد', price: 60 },
-    { id: 852, name: 'الإسماعيلية', price: 60 },
-    { id: 853, name: 'السويس', price: 60 },
-    { id: 854, name: 'مطروح', price: 110 },
-    { id: 855, name: 'الدقهلية', price: 60 },
-    { id: 856, name: 'المنيا', price: 75 },
-    { id: 857, name: 'بني سويف', price: 75 },
-    { id: 858, name: 'الفيوم', price: 75 },
-    { id: 859, name: 'أسيوط', price: 75 },
-    { id: 860, name: 'سوهاج', price: 75 },
-    { id: 861, name: 'قنا', price: 75 },
-    { id: 862, name: 'الأقصر', price: 75 },
-    { id: 863, name: 'أسوان', price: 75 },
-    { id: 864, name: 'البحر الأحمر', price: 110 },
-    { id: 865, name: 'الوادي الجديد', price: 110 },
-    { id: 866, name: 'شمال سيناء', price: 110 },
-    { id: 867, name: 'جنوب سيناء', price: 110 }
+    { id: 1518, name: 'القاهرة', price: 65 },
+    { id: 1519, name: 'الجيزة', price: 65 },
+    { id: 1520, name: 'الإسكندرية', price: 75 },
+    { id: 1521, name: 'البحيرة', price: 75 },
+    { id: 1522, name: 'الغربية', price: 75 },
+    { id: 1523, name: 'كفر الشيخ', price: 75 },
+    { id: 1524, name: 'المنوفية', price: 75 },
+    { id: 1525, name: 'القليوبية', price: 75 },
+    { id: 1526, name: 'الشرقية', price: 75 },
+    { id: 1527, name: 'دمياط', price: 75 },
+    { id: 1528, name: 'بورسعيد', price: 75 },
+    { id: 1529, name: 'الإسماعيلية', price: 75 },
+    { id: 1530, name: 'السويس', price: 75 },
+    { id: 1531, name: 'مطروح', price: 75 },
+    { id: 1532, name: 'الدقهلية', price: 75 },
+    { id: 1533, name: 'المنيا', price: 85 },
+    { id: 1534, name: 'بني سويف', price: 85 },
+    { id: 1535, name: 'الفيوم', price: 85 },
+    { id: 1536, name: 'أسيوط', price: 85 },
+    { id: 1537, name: 'سوهاج', price: 85 },
+    { id: 1538, name: 'قنا', price: 85 },
+    { id: 1539, name: 'الأقصر', price: 85 },
+    { id: 1540, name: 'أسوان', price: 85 },
+    { id: 1541, name: 'البحر الأحمر', price: 85 }
 ];
 
 const govCache = {
@@ -73,7 +70,7 @@ export function parseJsonArraySafe(raw) {
 }
 
 export async function getGovernoratesList(lookupUrl = null, forceRefresh = false) {
-    const url = lookupUrl || 'https://deja.ordersaif.com/public-api/shipping-governorates';
+    const url = lookupUrl || 'https://dejastore.ordersaif.com/public-api/shipping-governorates';
     const sixHours = 6 * 60 * 60 * 1000;
     if (!forceRefresh && govCache.url === url && Date.now() - govCache.fetchedAt < sixHours && govCache.list.length > 0) {
         return govCache.list;
@@ -89,8 +86,9 @@ export async function getGovernoratesList(lookupUrl = null, forceRefresh = false
         if (res.ok) {
             const json = await res.json();
             const rows = Array.isArray(json?.data) ? json.data : (Array.isArray(json) ? json : []);
-            if (rows.length > 0) {
-                govCache.list = rows.map(g => ({
+            const activeRows = rows.filter(g => g.is_active !== false);
+            if (activeRows.length > 0) {
+                govCache.list = activeRows.map(g => ({
                     id: Number(g.id),
                     name: g.name,
                     price: Number(g.price ?? g.shipping_cost ?? 0)
@@ -140,11 +138,14 @@ function formatCodeVariantLabel(code) {
     return Number.isFinite(num) && /^\d+$/.test(clean) ? `كود ${num}` : `كود ${clean}`;
 }
 
-export async function buildOrderPayload(orderObj, config) {
+export async function buildOrderPayload(orderObj, config, opts = {}) {
     const phones = parseJsonArraySafe(orderObj.phones).map(normalizeEgyptianPhone).filter(Boolean);
     const codes = parseJsonArraySafe(orderObj.codes).map(c => String(c).trim()).filter(Boolean);
     const qty = Math.max(1, Number(orderObj.quantity) || codes.length || 1);
-    const govId = orderObj.governorateId || await resolveGovernorateId(orderObj.governorate, config?.governorateLookupUrl);
+    const govId = await resolveGovernorateId(orderObj.governorate, config?.governorateLookupUrl) || null;
+    const productsPrice = Number(orderObj.productsPrice) || 0;
+    const shippingPrice = Number(orderObj.shippingPrice) || 0;
+    const totalPrice = Number(orderObj.totalPrice) || (productsPrice + shippingPrice);
 
     let rawData = null;
     if (orderObj.rawOrderData) {
@@ -170,18 +171,19 @@ export async function buildOrderPayload(orderObj, config) {
             address: orderObj.address || '',
             quantity: qty,
             codes,
-            products_price: Number(orderObj.productsPrice) || 0,
-            shipping_price: Number(orderObj.shippingPrice) || 0,
-            total_price: Number(orderObj.totalPrice) || 0,
+            products_price: productsPrice,
+            shipping_price: shippingPrice,
+            total_price: totalPrice,
             status: orderObj.status || 'new',
             raw_order_data: rawData,
             created_at: orderObj.createdAt || new Date().toISOString()
         };
     }
 
-    // تنسيق أوردر سيف (OrderSaif) المطابق تماماً لـ POST /api/orders
-    const baseName = config?.defaultProductName || 'طباقية كابتشينو 3×1';
+    // تنسيق OrderSaif API v1 المطابق لـ POST /api/v1/webhooks/orders في Dejastore
+    const baseName = config?.defaultProductName || 'طباقية كابتشينو 3*1';
     const itemName = qty > 1 ? `${baseName} (${qty} قطع)` : baseName;
+    const unitPrice = Number((productsPrice / qty).toFixed(2));
     const piecesSelections = [];
     for (let i = 0; i < qty; i++) {
         const codeVal = codes[i] || codes[codes.length - 1] || '';
@@ -196,9 +198,19 @@ export async function buildOrderPayload(orderObj, config) {
         ? piecesSelections.map((p, idx) => `ق${idx + 1}: ${p.options['الكود']}`).join(' | ')
         : (piecesSelections[0]?.options['الكود'] || null);
 
+    const noteParts = [
+        orderObj.pageName ? `صفحة: ${orderObj.pageName}` : null,
+        orderObj.accountName ? `حساب فيسبوك: ${orderObj.accountName}` : null,
+        phones[1] ? `موبايل احتياطي: ${phones[1]}` : null,
+        orderObj.notes || null
+    ].filter(Boolean);
+
     return {
         source: 'messenger_bot',
         bot_order_id: orderObj.id || null,
+        external_order_id: opts.isTest
+            ? `test_bot_${Date.now()}`
+            : (orderObj.id ? `messenger_bot_${orderObj.id}` : `messenger_bot_${Date.now()}`),
         page_id: orderObj.pageId || null,
         page_name: orderObj.pageName || null,
         fb_account_name: orderObj.accountName || null,
@@ -207,21 +219,24 @@ export async function buildOrderPayload(orderObj, config) {
         customer_phone: phones[0] || '',
         secondary_phone: phones[1] || null,
         phones,
-        governorate_id: govId,
-        governorate_name: orderObj.governorate || null,
+        ...(govId ? { governorate_id: govId } : {}),
+        governorate: orderObj.governorate || null,
         customer_address: orderObj.address || '',
         payment_method: 'cod',
+        shipping_cost: shippingPrice,
+        use_store_price: false,
+        notes: noteParts.join(' | ') || null,
         quantity: qty,
         codes,
-        products_price: Number(orderObj.productsPrice) || 0,
-        shipping_price: Number(orderObj.shippingPrice) || 0,
-        total_price: Number(orderObj.totalPrice) || 0,
+        products_price: productsPrice,
+        shipping_price: shippingPrice,
+        total_price: totalPrice,
         items: [
             {
-                id: Number(config?.defaultProductId) || 61,
+                product_id: Number(config?.defaultProductId) || 733,
                 name: itemName,
-                price: Number(orderObj.productsPrice) || 0,
-                qty: 1,
+                price: unitPrice,
+                qty,
                 selectedSize: null,
                 selectedColor: null,
                 options: combinedCodeOption ? { 'الكود': combinedCodeOption } : null,
@@ -366,7 +381,7 @@ export async function testOrderWebhook(userId, testOrderInput = {}, overrideConf
             : parseJsonArraySafe(testOrderInput.codes || '51, 85');
         const qty = Number(testOrderInput.quantity) || codes.length || 2;
         const productsPrice = Number(testOrderInput.productsPrice ?? 380);
-        const shippingPrice = Number(testOrderInput.shippingPrice ?? 60);
+        const shippingPrice = Number(testOrderInput.shippingPrice ?? 65);
 
         fakeOrRealOrder = {
             id: 0,
@@ -388,7 +403,7 @@ export async function testOrderWebhook(userId, testOrderInput = {}, overrideConf
         };
     }
 
-    payload = await buildOrderPayload(fakeOrRealOrder, effectiveConfig);
+    payload = await buildOrderPayload(fakeOrRealOrder, effectiveConfig, { isTest: true });
     payload.is_test = true;
 
     const result = await sendWebhookHttpRequest(payload, effectiveConfig);

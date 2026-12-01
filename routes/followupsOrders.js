@@ -274,7 +274,8 @@ async function buildOrdersDashboardPayload(userId, query = {}) {
         ];
     }
 
-    const [orders, allUserOrders, config, pages, governorates] = await Promise.all([
+    const config = await getOrCreateWebhookConfig(userId);
+    const [orders, allUserOrders, pages, governorates] = await Promise.all([
         MessengerOrder.findAll({
             where,
             order: [['createdAt', 'DESC']],
@@ -285,9 +286,8 @@ async function buildOrdersDashboardPayload(userId, query = {}) {
             attributes: ['id', 'totalPrice', 'status', 'webhookStatus', 'createdAt'],
             raw: true
         }),
-        getOrCreateWebhookConfig(userId),
         MessengerPage.findAll({ where: { UserId: userId }, attributes: ['pageId', 'pageName'], raw: true }),
-        getGovernoratesList().catch(() => DEFAULT_ORDERSAIF_GOVERNORATES)
+        getGovernoratesList(config?.governorateLookupUrl).catch(() => DEFAULT_ORDERSAIF_GOVERNORATES)
     ]);
 
     const startOfToday = new Date();
@@ -437,12 +437,12 @@ router.post('/api/orders/webhook-config', requireApiAuth, async (req, res) => {
             webhookEnabled: Boolean(b.webhookEnabled),
             webhookUrl: (b.webhookUrl || '').trim(),
             httpMethod: (b.httpMethod || 'POST').toUpperCase() === 'PUT' ? 'PUT' : 'POST',
-            authHeaderName: (b.authHeaderName || 'X-API-KEY').trim(),
+            authHeaderName: (b.authHeaderName || 'X-API-Key').trim(),
             authHeaderValue: (b.authHeaderValue || '').trim(),
             payloadFormat: b.payloadFormat === 'standard' ? 'standard' : 'ordersaif',
-            defaultProductId: Number(b.defaultProductId) || 61,
-            defaultProductName: (b.defaultProductName || 'طباقية كابتشينو 3×1').trim(),
-            governorateLookupUrl: (b.governorateLookupUrl || 'https://deja.ordersaif.com/public-api/shipping-governorates').trim()
+            defaultProductId: Number(b.defaultProductId) || 733,
+            defaultProductName: (b.defaultProductName || 'طباقية كابتشينو 3*1').trim(),
+            governorateLookupUrl: (b.governorateLookupUrl || 'https://dejastore.ordersaif.com/public-api/shipping-governorates').trim()
         });
         res.json({ success: true, message: 'تم حفظ إعدادات الويب هوك بنجاح', config: await config.reload() });
     } catch (err) {
@@ -456,12 +456,12 @@ router.post('/api/orders/webhook-test', requireApiAuth, async (req, res) => {
         const inlineConfig = b.webhookUrl !== undefined ? {
             webhookUrl: (b.webhookUrl || '').trim(),
             httpMethod: (b.httpMethod || 'POST').toUpperCase() === 'PUT' ? 'PUT' : 'POST',
-            authHeaderName: (b.authHeaderName || 'X-API-KEY').trim(),
+            authHeaderName: (b.authHeaderName || 'X-API-Key').trim(),
             authHeaderValue: (b.authHeaderValue || '').trim(),
             payloadFormat: b.payloadFormat === 'standard' ? 'standard' : 'ordersaif',
-            defaultProductId: Number(b.defaultProductId) || 61,
-            defaultProductName: (b.defaultProductName || 'طباقية كابتشينو 3×1').trim(),
-            governorateLookupUrl: (b.governorateLookupUrl || 'https://deja.ordersaif.com/public-api/shipping-governorates').trim()
+            defaultProductId: Number(b.defaultProductId) || 733,
+            defaultProductName: (b.defaultProductName || 'طباقية كابتشينو 3*1').trim(),
+            governorateLookupUrl: (b.governorateLookupUrl || 'https://dejastore.ordersaif.com/public-api/shipping-governorates').trim()
         } : null;
 
         const result = await testOrderWebhook(req.user.id, b.testOrder || b, inlineConfig);

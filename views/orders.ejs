@@ -135,7 +135,7 @@
             <div class="row g-3">
                 <div class="col-12 col-lg-6">
                     <label class="form-label text-white-50 small fw-bold">رابط الويب هوك (Webhook URL)</label>
-                    <input type="url" dir="ltr" id="whUrl" class="form-control" placeholder="https://deja.ordersaif.com/api/bot-webhook/orders" value="<%= config.webhookUrl || '' %>">
+                    <input type="url" dir="ltr" id="whUrl" class="form-control" placeholder="https://dejastore.ordersaif.com/api/v1/webhooks/orders" value="<%= config.webhookUrl || '' %>">
                 </div>
                 <div class="col-6 col-lg-2">
                     <label class="form-label text-white-50 small fw-bold">الطريقة (Method)</label>
@@ -154,7 +154,7 @@
 
                 <div class="col-12 col-md-4 col-lg-3">
                     <label class="form-label text-white-50 small fw-bold">اسم هيدر الأمان (Header)</label>
-                    <input type="text" dir="ltr" id="whHeaderName" class="form-control" placeholder="X-API-KEY" value="<%= config.authHeaderName || 'X-API-KEY' %>">
+                    <input type="text" dir="ltr" id="whHeaderName" class="form-control" placeholder="X-API-Key" value="<%= config.authHeaderName || 'X-API-Key' %>">
                 </div>
                 <div class="col-12 col-md-8 col-lg-4">
                     <label class="form-label text-white-50 small fw-bold">المفتاح السري / التوكن (Secret / Bearer)</label>
@@ -165,11 +165,11 @@
                 </div>
                 <div class="col-6 col-lg-2">
                     <label class="form-label text-white-50 small fw-bold">ID المنتج في أوردر سيف</label>
-                    <input type="number" id="whProductId" class="form-control" value="<%= config.defaultProductId || 61 %>">
+                    <input type="number" id="whProductId" class="form-control" value="<%= config.defaultProductId || 733 %>">
                 </div>
                 <div class="col-6 col-lg-3">
                     <label class="form-label text-white-50 small fw-bold">اسم المنتج في أوردر سيف</label>
-                    <input type="text" id="whProductName" class="form-control" value="<%= config.defaultProductName || 'طباقية كابتشينو 3×1' %>">
+                    <input type="text" id="whProductName" class="form-control" value="<%= config.defaultProductName || 'طباقية كابتشينو 3*1' %>">
                 </div>
             </div>
 
@@ -348,7 +348,7 @@
                         </div>
                         <div class="col-6">
                             <label class="form-label small text-white-50">سعر الشحن (ج)</label>
-                            <input type="number" id="newShipPrice" class="form-control form-control-sm" value="60">
+                            <input type="number" id="newShipPrice" class="form-control form-control-sm" value="65">
                         </div>
                         <div class="col-12 mt-2">
                             <div class="form-check">
@@ -471,7 +471,7 @@
                 payloadFormat: document.getElementById('whFormat').value,
                 authHeaderName: document.getElementById('whHeaderName').value.trim(),
                 authHeaderValue: document.getElementById('whHeaderValue').value.trim(),
-                defaultProductId: Number(document.getElementById('whProductId').value) || 61,
+                defaultProductId: Number(document.getElementById('whProductId').value) || 733,
                 defaultProductName: document.getElementById('whProductName').value.trim()
             };
         }
@@ -720,27 +720,29 @@
             const sample = {
                 source: 'messenger_bot',
                 bot_order_id: 101,
+                external_order_id: 'messenger_bot_101',
                 page_id: '1441196149085270',
                 page_name: 'Deja hegab',
                 fb_account_name: 'Sara Ahmed',
                 customer_name: 'سارة أحمد محمود',
                 customer_phone: '01012345678',
                 secondary_phone: null,
-                phones: ['01012345678'],
-                governorate_id: 841,
-                governorate_name: 'القاهرة',
+                governorate_id: 1518,
+                governorate: 'القاهرة',
                 customer_address: '15 شارع عباس العقاد، مدينة نصر',
                 payment_method: 'cod',
+                shipping_cost: 65,
+                use_store_price: false,
+                notes: 'صفحة: Deja hegab | حساب فيسبوك: Sara Ahmed',
                 quantity: 2,
                 codes: ['51', '85'],
                 products_price: 380,
-                shipping_price: 60,
-                total_price: 440,
+                total_price: 445,
                 items: [{
-                    id: cfg.defaultProductId || 61,
-                    name: `${cfg.defaultProductName || 'طباقية كابتشينو 3×1'} (2 قطع)`,
-                    price: 380,
-                    qty: 1,
+                    product_id: cfg.defaultProductId || 733,
+                    name: `${cfg.defaultProductName || 'طباقية كابتشينو 3*1'} (2 قطع)`,
+                    price: 190,
+                    qty: 2,
                     selectedSize: null,
                     selectedColor: null,
                     options: { 'الكود': 'ق1: كود 51 | ق2: كود 85' },

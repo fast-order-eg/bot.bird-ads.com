@@ -25,7 +25,7 @@ const OrderWebhookConfig = sequelize.define('OrderWebhookConfig', {
     },
     authHeaderName: {
         type: DataTypes.STRING(100),
-        defaultValue: 'X-API-KEY'
+        defaultValue: 'X-API-Key'
     },
     authHeaderValue: {
         type: DataTypes.STRING(500),
@@ -37,15 +37,15 @@ const OrderWebhookConfig = sequelize.define('OrderWebhookConfig', {
     },
     defaultProductId: {
         type: DataTypes.INTEGER,
-        defaultValue: 61
+        defaultValue: 733
     },
     defaultProductName: {
         type: DataTypes.STRING,
-        defaultValue: 'طباقية كابتشينو 3×1'
+        defaultValue: 'طباقية كابتشينو 3*1'
     },
     governorateLookupUrl: {
         type: DataTypes.STRING(1000),
-        defaultValue: 'https://deja.ordersaif.com/public-api/shipping-governorates'
+        defaultValue: 'https://dejastore.ordersaif.com/public-api/shipping-governorates'
     },
     lastTestAt: {
         type: DataTypes.DATE,
