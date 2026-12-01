@@ -1,0 +1,813 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>متابعات الماسنجر التلقائية — <%= (user.settings && user.settings.bot_name) ? user.settings.bot_name : 'AI Whatsapp' %></title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <link href="/style.css" rel="stylesheet">
+    <style>
+        .stat-card {
+            background: rgba(30, 41, 59, 0.65);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 16px;
+            padding: 16px 18px;
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+        .stat-icon {
+            width: 46px;
+            height: 46px;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 20px;
+            flex-shrink: 0;
+        }
+        .stat-value { font-size: 1.6rem; font-weight: 800; color: #f8fafc; line-height: 1.1; }
+        .stat-label { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+
+        .mode-btn {
+            border-radius: 14px;
+            padding: 14px 16px;
+            text-align: right;
+            background: rgba(15, 23, 42, 0.6);
+            border: 1.5px solid rgba(255, 255, 255, 0.12);
+            color: #cbd5e1;
+            transition: all 0.25s ease;
+            cursor: pointer;
+            width: 100%;
+        }
+        .mode-btn:hover { background: rgba(30, 41, 59, 0.85); border-color: rgba(212, 175, 55, 0.5); }
+        .mode-btn.active-7d {
+            background: linear-gradient(135deg, rgba(14, 165, 233, 0.18), rgba(99, 102, 241, 0.18));
+            border-color: #38bdf8;
+            color: #ffffff;
+            box-shadow: 0 0 20px rgba(56, 189, 248, 0.18);
+        }
+        .mode-btn.active-24h {
+            background: linear-gradient(135deg, rgba(16, 185, 129, 0.18), rgba(5, 150, 105, 0.15));
+            border-color: #10b981;
+            color: #ffffff;
+            box-shadow: 0 0 20px rgba(16, 185, 129, 0.18);
+        }
+
+        .step-card {
+            background: rgba(15, 23, 42, 0.65);
+            border: 1px solid rgba(255, 255, 255, 0.09);
+            border-radius: 16px;
+            padding: 20px;
+            height: 100%;
+            display: flex;
+            flex-direction: column;
+        }
+        .delay-chip {
+            font-size: 11px;
+            padding: 3px 9px;
+            border-radius: 999px;
+            border: 1px solid rgba(255, 255, 255, 0.14);
+            background: rgba(255, 255, 255, 0.05);
+            color: #cbd5e1;
+            cursor: pointer;
+        }
+        .delay-chip:hover { border-color: #d4af37; color: #fff; }
+        .img-thumb-pill {
+            position: relative;
+            width: 62px;
+            height: 62px;
+            border-radius: 10px;
+            overflow: hidden;
+            border: 1px solid rgba(255,255,255,0.18);
+            flex-shrink: 0;
+        }
+        .img-thumb-pill img { width: 100%; height: 100%; object-fit: cover; }
+        .img-thumb-remove {
+            position: absolute;
+            top: 2px;
+            left: 2px;
+            width: 18px;
+            height: 18px;
+            border-radius: 50%;
+            border: none;
+            background: rgba(220, 38, 38, 0.9);
+            color: #fff;
+            font-size: 11px;
+            line-height: 1;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+        }
+        .picker-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
+            gap: 10px;
+            max-height: 430px;
+            overflow-y: auto;
+        }
+        .picker-item {
+            background: rgba(255,255,255,0.04);
+            border: 2px solid rgba(255,255,255,0.08);
+            border-radius: 10px;
+            overflow: hidden;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+        .picker-item.selected { border-color: #d4af37; background: rgba(212,175,55,0.15); }
+        .picker-item img { width: 100%; height: 90px; object-fit: cover; }
+        .picker-item small { display: block; padding: 4px 6px; font-size: 11px; color: #cbd5e1; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+        #toast-container { position: fixed; bottom: 20px; left: 20px; z-index: 9999; }
+        .table-dark-glass { --bs-table-bg: transparent; --bs-table-color: #e2e8f0; border-color: rgba(255,255,255,0.08); }
+    </style>
+</head>
+<body>
+    <%- include('partials/navbar') %>
+    <%- include('partials/sidebar', { handoffCount: typeof handoffCount !== 'undefined' ? handoffCount : 0 }) %>
+
+    <%
+        const st = data.settings;
+        const stats = data.stats;
+        const s1Imgs = (() => { try { return JSON.parse(st.step1Images || '[]'); } catch { return []; } })();
+        const s2Imgs = (() => { try { return JSON.parse(st.step2Images || '[]'); } catch { return []; } })();
+        const s3Imgs = (() => { try { return JSON.parse(st.step3Images || '[]'); } catch { return []; } })();
+    %>
+
+    <div class="main-content">
+        <!-- Header -->
+        <div class="glass-card p-4 mb-4">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                <div class="d-flex align-items-center gap-3">
+                    <div class="p-3 rounded-3" style="background: linear-gradient(135deg, #0ea5e9, #6366f1);">
+                        <i class="bi bi-clock-history text-white fs-4"></i>
+                    </div>
+                    <div>
+                        <h4 class="fw-bold text-white mb-1">متابعات الماسنجر التلقائية (1 و 2 و 3) ⏰</h4>
+                        <p class="text-white-50 small mb-0">إعادة تذكير العملاء اللي مسألوش أو مقفلوش أوردر تلقائياً، والتبديل الفوري بين نظام الإعلانات (7 أيام) ونظام الـ 24 ساعة.</p>
+                    </div>
+                </div>
+                <div class="d-flex flex-wrap align-items-center gap-2">
+                    <button type="button" class="btn btn-outline-info btn-sm px-3 py-2 fw-bold" id="runCycleBtn" onclick="runFollowupsNow()">
+                        <i class="bi bi-play-fill me-1"></i> تشغيل فحص المتابعات الآن
+                    </button>
+                    <button type="button" class="btn btn-warning text-dark btn-sm px-4 py-2 fw-bold" id="saveSettingsBtn" onclick="saveFollowupSettings()">
+                        <i class="bi bi-check2-circle me-1"></i> حفظ كل الإعدادات
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Quick Stats -->
+        <div class="row g-3 mb-4">
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8;"><i class="bi bi-hourglass-split"></i></div>
+                    <div>
+                        <div class="stat-value" id="statPending"><%= stats.pendingCount %></div>
+                        <div class="stat-label">في انتظار المتابعة حالياً</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background: rgba(16, 185, 129, 0.15); color: #10b981;"><i class="bi bi-send-check-fill"></i></div>
+                    <div>
+                        <div class="stat-value" id="statSent"><%= stats.totalSent %></div>
+                        <div class="stat-label">متابعات اتبعتت بنجاح</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background: rgba(212, 175, 55, 0.15); color: #d4af37;"><i class="bi bi-bag-check-fill"></i></div>
+                    <div>
+                        <div class="stat-value" id="statOrdered"><%= stats.orderedExcluded %></div>
+                        <div class="stat-label">قفلوا أوردر (مستبعدين تلقائياً)</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background: rgba(244, 63, 94, 0.15); color: #fb7185;"><i class="bi bi-person-raised-hand"></i></div>
+                    <div>
+                        <div class="stat-value" id="statHandoff"><%= stats.handoffExcluded %></div>
+                        <div class="stat-label">تحويل لموظف (مستبعدين)</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Master Controls + Mode Switcher -->
+        <div class="glass-card p-4 mb-4">
+            <div class="row g-4 align-items-start">
+                <div class="col-12 col-lg-5">
+                    <h6 class="fw-bold text-white mb-3"><i class="bi bi-sliders me-1 text-warning"></i> التحكم الرئيسي والتوقيت</h6>
+
+                    <div class="p-3 rounded-3 mb-3 d-flex align-items-center justify-content-between" style="background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.08);">
+                        <div>
+                            <div class="fw-bold text-white">تفعيل نظام المتابعات التلقائي</div>
+                            <small class="text-white-50">يفحص كل دقيقة ويبعت للعملاء المؤهلين في معادهم</small>
+                        </div>
+                        <div class="form-check form-switch m-0">
+                            <input class="form-check-input" type="checkbox" role="switch" id="masterEnabled" style="width: 3rem; height: 1.5rem;" <%= st.isEnabled ? 'checked' : '' %>>
+                        </div>
+                    </div>
+
+                    <div class="mb-3">
+                        <label class="form-label text-white-50 small fw-bold">الصفحة المستهدفة</label>
+                        <select id="targetPageId" class="form-select bg-dark text-white border-secondary">
+                            <option value="ai_only" <%= st.targetPageId === 'ai_only' ? 'selected' : '' %>>صفحات الذكاء الاصطناعي فقط (AI)</option>
+                            <option value="all" <%= st.targetPageId === 'all' ? 'selected' : '' %>>كل صفحات الماسنجر المفعلة</option>
+                            <% data.pages.forEach(p => { %>
+                                <option value="<%= p.pageId %>" <%= st.targetPageId === p.pageId ? 'selected' : '' %>><%= p.pageName %> (<%= p.replyMode === 'ai' ? 'ذكاء اصطناعي' : 'رد ثابت' %>)</option>
+                            <% }) %>
+                        </select>
+                    </div>
+
+                    <div class="p-3 rounded-3" style="background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.08);">
+                        <div class="form-check form-switch mb-2">
+                            <input class="form-check-input" type="checkbox" id="skipQuietHours" <%= st.skipQuietHours ? 'checked' : '' %>>
+                            <label class="form-check-label text-white small fw-bold" for="skipQuietHours">احترام ساعات النوم (توقيت القاهرة)</label>
+                        </div>
+                        <div class="row g-2 align-items-center">
+                            <div class="col-6">
+                                <label class="form-label text-white-50" style="font-size:11px;">من الساعة (0 - 23)</label>
+                                <input type="number" min="0" max="23" id="quietStartHour" class="form-control form-control-sm" value="<%= st.quietStartHour %>">
+                            </div>
+                            <div class="col-6">
+                                <label class="form-label text-white-50" style="font-size:11px;">إلى الساعة (0 - 23)</label>
+                                <input type="number" min="0" max="23" id="quietEndHour" class="form-control form-control-sm" value="<%= st.quietEndHour %>">
+                            </div>
+                        </div>
+                        <small class="text-white-50 d-block mt-2" style="font-size:11px;">لو ميعاد المتابعة جه في وقت النوم، بتتأجل أوتوماتيك للصبح (إلا لو نافذة الرد قربت تقفل).</small>
+                    </div>
+                </div>
+
+                <div class="col-12 col-lg-7">
+                    <div class="d-flex align-items-center justify-content-between mb-2">
+                        <h6 class="fw-bold text-white mb-0"><i class="bi bi-toggles me-1 text-info"></i> اختيار نظام نافذة ميتا (تبديل بضغطة واحدة)</h6>
+                        <span class="badge bg-info bg-opacity-25 text-info" id="activeModeBadge">
+                            <%= st.windowMode === 'standard_24h' ? 'نظام الـ 24 ساعة' : 'نظام الإعلانات 7 أيام' %>
+                        </span>
+                    </div>
+                    <p class="text-white-50 small mb-3">تقدر تبدّل بين النظامين في أي وقت بضغطة واحدة — وبنفس الزرار تقدر تطبق التوقيتات المقترحة أو تعدّل ساعات كل متابعة براحتك تحت.</p>
+
+                    <div class="row g-3">
+                        <div class="col-12 col-md-6">
+                            <button type="button" id="btnMode7d" class="mode-btn <%= st.windowMode !== 'standard_24h' ? 'active-7d' : '' %>" onclick="switchFollowupMode('ad_7days')">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="fw-bold fs-6">📣 نظام الإعلانات (7 أيام)</span>
+                                    <% if (st.windowMode !== 'standard_24h') { %><span class="badge bg-info text-dark">شغال</span><% } %>
+                                </div>
+                                <div class="small text-white-50 mb-2">مناسب لما العملاء كلهم جايين من إعلان ممول Click-to-Messenger (ميتا بتسمح لحد 7 أيام).</div>
+                                <div class="d-flex gap-1 flex-wrap">
+                                    <span class="badge bg-dark border border-secondary">متابعة 1: ساعتين</span>
+                                    <span class="badge bg-dark border border-secondary">متابعة 2: 24 ساعة</span>
+                                    <span class="badge bg-dark border border-secondary">متابعة 3: 48 ساعة</span>
+                                </div>
+                            </button>
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <button type="button" id="btnMode24h" class="mode-btn <%= st.windowMode === 'standard_24h' ? 'active-24h' : '' %>" onclick="switchFollowupMode('standard_24h')">
+                                <div class="d-flex justify-content-between align-items-center mb-1">
+                                    <span class="fw-bold fs-6">🛡️ نظام الـ 24 ساعة (الآمن للكل)</span>
+                                    <% if (st.windowMode === 'standard_24h') { %><span class="badge bg-success">شغال</span><% } %>
+                                </div>
+                                <div class="small text-white-50 mb-2">آمن 100% لو فيه عملاء جايين من تعليقات أو بدون إعلان ممول، كل المتابعات جوه الـ 24 ساعة.</div>
+                                <div class="d-flex gap-1 flex-wrap">
+                                    <span class="badge bg-dark border border-secondary">متابعة 1: ساعتين</span>
+                                    <span class="badge bg-dark border border-secondary">متابعة 2: 9 ساعات</span>
+                                    <span class="badge bg-dark border border-secondary">متابعة 3: 21 ساعة</span>
+                                </div>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="alert alert-dark border-secondary mt-3 mb-0 py-2 px-3 small text-white-50">
+                        <i class="bi bi-shield-check text-success me-1"></i>
+                        <strong>حماية تلقائية:</strong> أي عميلة تقفل أوردر، أو يتحول كلامها لموظف، أو ترد على رسالتك بيتوقف عنّها عداد المتابعة فوراً. وكمان لو استخدمت المتغير <code>{name}</code> في النص بيتحول تلقائي لأول اسم من اسم العميلة على فيسبوك.
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 3 Follow-up Steps -->
+        <div class="row g-3 mb-4">
+            <%
+                const stepMeta = [
+                    { num: 1, title: 'المتابعة الأولى (تذكير لطيف)', color: '#38bdf8', enabled: st.step1Enabled, delay: st.step1DelayMinutes, text: st.step1Text, imgs: s1Imgs },
+                    { num: 2, title: 'المتابعة الثانية (طمأنة وعرض)', color: '#d4af37', enabled: st.step2Enabled, delay: st.step2DelayMinutes, text: st.step2Text, imgs: s2Imgs },
+                    { num: 3, title: 'المتابعة الثالثة (فرصة أخيرة)', color: '#a855f7', enabled: st.step3Enabled, delay: st.step3DelayMinutes, text: st.step3Text, imgs: s3Imgs }
+                ];
+            %>
+            <% stepMeta.forEach(sm => { %>
+                <div class="col-12 col-lg-4">
+                    <div class="step-card">
+                        <div class="d-flex align-items-center justify-content-between mb-3">
+                            <span class="fw-bold" style="color: <%= sm.color %>;"><i class="bi bi-chat-heart-fill me-1"></i> <%= sm.title %></span>
+                            <div class="form-check form-switch m-0">
+                                <input class="form-check-input" type="checkbox" id="step<%= sm.num %>Enabled" <%= sm.enabled ? 'checked' : '' %>>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <label class="form-label text-white-50 small">تتبعت بعد كام (ساعة) من آخر تفاعل؟</label>
+                            <div class="input-group input-group-sm mb-2">
+                                <input type="number" step="0.5" min="0.1" max="166" class="form-control" id="step<%= sm.num %>DelayHours" value="<%= Math.round((sm.delay / 60) * 10) / 10 %>">
+                                <span class="input-group-text bg-dark text-white-50 border-secondary">ساعة</span>
+                            </div>
+                            <div class="d-flex gap-1 flex-wrap">
+                                <button type="button" class="delay-chip" onclick="setStepHours(<%= sm.num %>, 1)">1 ساعة</button>
+                                <button type="button" class="delay-chip" onclick="setStepHours(<%= sm.num %>, 2)">2 ساعة</button>
+                                <button type="button" class="delay-chip" onclick="setStepHours(<%= sm.num %>, 9)">9 ساعات</button>
+                                <button type="button" class="delay-chip" onclick="setStepHours(<%= sm.num %>, 21)">21 ساعة</button>
+                                <button type="button" class="delay-chip" onclick="setStepHours(<%= sm.num %>, 24)">24 ساعة</button>
+                                <button type="button" class="delay-chip" onclick="setStepHours(<%= sm.num %>, 48)">48 ساعة</button>
+                                <button type="button" class="delay-chip" onclick="setStepHours(<%= sm.num %>, 72)">72 ساعة</button>
+                            </div>
+                        </div>
+
+                        <div class="mb-3">
+                            <div class="d-flex justify-content-between align-items-center mb-1">
+                                <label class="form-label text-white-50 small mb-0">نص الرسالة</label>
+                                <button type="button" class="btn btn-link btn-sm text-info p-0 text-decoration-none" onclick="insertNamePlaceholder(<%= sm.num %>)">+ إدراج اسم العميلة {name}</button>
+                            </div>
+                            <textarea class="form-control" rows="4" id="step<%= sm.num %>Text" placeholder="اكتب نص رسالة المتابعة..."><%= sm.text || '' %></textarea>
+                        </div>
+
+                        <div class="mt-auto">
+                            <div class="d-flex justify-content-between align-items-center mb-2">
+                                <label class="form-label text-white-50 small mb-0">صور مرفقة (اختياري)</label>
+                                <div class="d-flex gap-1">
+                                    <button type="button" class="btn btn-outline-light btn-sm py-0 px-2" style="font-size:11px;" onclick="openImagePicker(<%= sm.num %>)">
+                                        <i class="bi bi-images me-1"></i> اختيار صور
+                                    </button>
+                                    <label class="btn btn-outline-warning btn-sm py-0 px-2 mb-0" style="font-size:11px; cursor:pointer;">
+                                        <i class="bi bi-upload me-1"></i> رفع
+                                        <input type="file" accept="image/*" class="d-none" onchange="uploadStepImage(<%= sm.num %>, this)">
+                                    </label>
+                                </div>
+                            </div>
+                            <div id="step<%= sm.num %>ImagesContainer" class="d-flex flex-wrap gap-2"></div>
+                        </div>
+                    </div>
+                </div>
+            <% }) %>
+        </div>
+
+        <!-- Queue Preview & Logs -->
+        <div class="glass-card p-4">
+            <ul class="nav nav-pills mb-3 gap-2" role="tablist">
+                <li class="nav-item">
+                    <button class="nav-link active fw-bold" data-bs-toggle="pill" data-bs-target="#tabQueue" type="button">
+                        <i class="bi bi-people me-1"></i> العملاء في الطابور (<span id="queueTabCount"><%= data.queuePreview.length %></span>)
+                    </button>
+                </li>
+                <li class="nav-item">
+                    <button class="nav-link fw-bold" data-bs-toggle="pill" data-bs-target="#tabLogs" type="button">
+                        <i class="bi bi-journal-check me-1"></i> سجل المتابعات المرسلة (<span id="logsTabCount"><%= data.logs.length %></span>)
+                    </button>
+                </li>
+            </ul>
+
+            <div class="tab-content">
+                <!-- Queue Tab -->
+                <div class="tab-pane fade show active" id="tabQueue">
+                    <div class="table-responsive">
+                        <table class="table table-dark-glass align-middle small mb-0">
+                            <thead>
+                                <tr class="text-white-50">
+                                    <th>العميلة</th>
+                                    <th>المصدر</th>
+                                    <th>المرحلة الحالية</th>
+                                    <th>المتبقي للإرسال</th>
+                                    <th>متبقي في نافذة ميتا</th>
+                                    <th>تحكم / اختبار</th>
+                                </tr>
+                            </thead>
+                            <tbody id="queueTableBody">
+                                <% if (data.queuePreview.length === 0) { %>
+                                    <tr><td colspan="6" class="text-center text-white-50 py-4">لا توجد محادثات مؤهلة في الطابور حالياً — أول ما عميلة تدخل وما تقفلش أوردر هتظهر هنا تلقائياً.</td></tr>
+                                <% } else { %>
+                                    <% data.queuePreview.forEach(q => { %>
+                                        <tr>
+                                            <td>
+                                                <div class="fw-bold text-white"><%= q.senderName %></div>
+                                                <small class="text-white-50"><%= q.senderId %></small>
+                                            </td>
+                                            <td>
+                                                <% if (q.isAdReferral) { %>
+                                                    <span class="badge bg-info bg-opacity-25 text-info">إعلان ممول</span>
+                                                <% } else { %>
+                                                    <span class="badge bg-secondary bg-opacity-25 text-white-50">محادثة مباشرة</span>
+                                                <% } %>
+                                            </td>
+                                            <td>تم إرسال <strong class="text-warning"><%= q.followupCount %> / 3</strong> (التالية: #<%= q.nextStep %>)</td>
+                                            <td>
+                                                <% if (q.readyNow) { %>
+                                                    <span class="badge bg-success">جاهزة الآن</span>
+                                                <% } else if (q.reason === 'quiet_hours') { %>
+                                                    <span class="badge bg-warning text-dark">مؤجلة لوقت النوم</span>
+                                                <% } else { %>
+                                                    <span class="text-info">بعد <%= Math.floor(q.minutesRemaining / 60) %> س و <%= q.minutesRemaining % 60 %> د</span>
+                                                <% } %>
+                                            </td>
+                                            <td>
+                                                <span class="text-white-50"><%= Math.floor(q.remainingWindowMinutes / 60) %> ساعة متبقية</span>
+                                            </td>
+                                            <td>
+                                                <div class="d-flex gap-1">
+                                                    <button type="button" class="btn btn-outline-info btn-sm py-0 px-2" onclick="testSendFollowup(<%= q.id %>, <%= q.nextStep %>)">
+                                                        إرسال متابعة #<%= q.nextStep %> الآن
+                                                    </button>
+                                                    <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" onclick="toggleConvOptOut(<%= q.id %>, true)">
+                                                        استبعاد
+                                                    </button>
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    <% }) %>
+                                <% } %>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- Logs Tab -->
+                <div class="tab-pane fade" id="tabLogs">
+                    <div class="table-responsive">
+                        <table class="table table-dark-glass align-middle small mb-0">
+                            <thead>
+                                <tr class="text-white-50">
+                                    <th>التوقيت</th>
+                                    <th>العميلة</th>
+                                    <th>المتابعة</th>
+                                    <th>النظام</th>
+                                    <th>الحالة</th>
+                                    <th>نص الرسالة / التفاصيل</th>
+                                </tr>
+                            </thead>
+                            <tbody id="logsTableBody">
+                                <% if (data.logs.length === 0) { %>
+                                    <tr><td colspan="6" class="text-center text-white-50 py-4">لم يتم إرسال أي رسائل متابعة بعد.</td></tr>
+                                <% } else { %>
+                                    <% data.logs.forEach(l => { %>
+                                        <tr>
+                                            <td class="text-white-50"><%= new Date(l.createdAt).toLocaleString('ar-EG') %></td>
+                                            <td class="fw-bold text-white"><%= l.senderName || l.senderId %></td>
+                                            <td><span class="badge bg-primary bg-opacity-25 text-info">متابعة #<%= l.stepNumber %></span></td>
+                                            <td><%= l.windowModeUsed === 'standard_24h' ? '24 ساعة' : '7 أيام' %></td>
+                                            <td>
+                                                <% if (l.status === 'sent') { %>
+                                                    <span class="badge bg-success">تم الإرسال</span>
+                                                <% } else { %>
+                                                    <span class="badge bg-danger">فشل</span>
+                                                <% } %>
+                                            </td>
+                                            <td style="max-width: 340px;">
+                                                <div class="text-truncate text-white"><%= l.messageSent %></div>
+                                                <% if (l.errorMessage) { %><small class="text-danger"><%= l.errorMessage %></small><% } %>
+                                            </td>
+                                        </tr>
+                                    <% }) %>
+                                <% } %>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Image Picker Modal -->
+    <div class="modal fade" id="imagePickerModal" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content bg-dark text-white border border-secondary">
+                <div class="modal-header border-secondary">
+                    <h6 class="modal-title fw-bold">اختيار صور للمتابعة #<span id="pickerStepTitle">1</span> (حد أقصى 6 صور)</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <input type="text" id="pickerSearchInput" class="form-control form-control-sm mb-3" placeholder="ابحث باسم الصورة أو الكود (مثلاً: review أو 51 أو cat)..." oninput="filterPickerImages()">
+                    <div class="picker-grid" id="pickerGrid"></div>
+                </div>
+                <div class="modal-footer border-secondary">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">إغلاق</button>
+                    <button type="button" class="btn btn-warning text-dark btn-sm fw-bold" data-bs-dismiss="modal" onclick="renderAllStepImages()">تأكيد الاختيار</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast-container"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        let currentMode = '<%= st.windowMode || "ad_7days" %>';
+        const stepImages = {
+            1: <%- JSON.stringify(s1Imgs).replace(/</g, '\\u003c') %>,
+            2: <%- JSON.stringify(s2Imgs).replace(/</g, '\\u003c') %>,
+            3: <%- JSON.stringify(s3Imgs).replace(/</g, '\\u003c') %>
+        };
+        const availableImages = <%- JSON.stringify(availableImages || []).replace(/</g, '\\u003c') %>;
+        let pickerTargetStep = 1;
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function showToast(msg, type = 'success') {
+            const c = document.getElementById('toast-container');
+            const id = 't_' + Date.now();
+            const bg = type === 'error' ? 'bg-danger' : (type === 'info' ? 'bg-info text-dark' : 'bg-success');
+            c.insertAdjacentHTML('beforeend', `<div id="${id}" class="toast show ${bg} text-white border-0 mb-2"><div class="toast-body fw-bold">${escapeHtml(msg)}</div></div>`);
+            setTimeout(() => document.getElementById(id)?.remove(), 4000);
+        }
+
+        function setStepHours(stepNum, hours) {
+            document.getElementById(`step${stepNum}DelayHours`).value = hours;
+        }
+
+        function insertNamePlaceholder(stepNum) {
+            const ta = document.getElementById(`step${stepNum}Text`);
+            const pos = ta.selectionStart || ta.value.length;
+            ta.value = ta.value.slice(0, pos) + '{name}' + ta.value.slice(pos);
+            ta.focus();
+        }
+
+        function renderStepImages(stepNum) {
+            const container = document.getElementById(`step${stepNum}ImagesContainer`);
+            const imgs = stepImages[stepNum] || [];
+            if (imgs.length === 0) {
+                container.innerHTML = '<small class="text-white-50">بدون صور (نص فقط)</small>';
+                return;
+            }
+            container.innerHTML = imgs.map((url, idx) => `
+                <div class="img-thumb-pill">
+                    <img src="${escapeHtml(url)}" alt="">
+                    <button type="button" class="img-thumb-remove" onclick="removeStepImage(${stepNum}, ${idx})">×</button>
+                </div>
+            `).join('');
+        }
+
+        function renderAllStepImages() {
+            renderStepImages(1); renderStepImages(2); renderStepImages(3);
+        }
+
+        function removeStepImage(stepNum, idx) {
+            stepImages[stepNum].splice(idx, 1);
+            renderStepImages(stepNum);
+        }
+
+        function openImagePicker(stepNum) {
+            pickerTargetStep = stepNum;
+            document.getElementById('pickerStepTitle').textContent = stepNum;
+            document.getElementById('pickerSearchInput').value = '';
+            filterPickerImages();
+            new bootstrap.Modal(document.getElementById('imagePickerModal')).show();
+        }
+
+        function filterPickerImages() {
+            const q = (document.getElementById('pickerSearchInput').value || '').toLowerCase().trim();
+            const grid = document.getElementById('pickerGrid');
+            const selectedSet = new Set(stepImages[pickerTargetStep] || []);
+            const filtered = availableImages.filter(im => !q || im.url.toLowerCase().includes(q) || (im.label || '').toLowerCase().includes(q) || (im.category || '').toLowerCase().includes(q));
+            if (filtered.length === 0) {
+                grid.innerHTML = '<div class="text-white-50 small p-3">مفيش صور مطابقة للبحث — تقدر ترفع صورة جديدة من زرار "رفع".</div>';
+                return;
+            }
+            grid.innerHTML = filtered.map(im => `
+                <div class="picker-item ${selectedSet.has(im.url) ? 'selected' : ''}" onclick="togglePickerImage('${escapeHtml(im.url)}', this)">
+                    <img src="${escapeHtml(im.url)}" loading="lazy">
+                    <small title="${escapeHtml(im.category)}">${escapeHtml(im.label)}</small>
+                </div>
+            `).join('');
+        }
+
+        function togglePickerImage(url, el) {
+            const arr = stepImages[pickerTargetStep];
+            const idx = arr.indexOf(url);
+            if (idx >= 0) {
+                arr.splice(idx, 1);
+                el.classList.remove('selected');
+            } else {
+                if (arr.length >= 6) {
+                    showToast('أقصى حد 6 صور للمتابعة الواحدة', 'error');
+                    return;
+                }
+                arr.push(url);
+                el.classList.add('selected');
+            }
+        }
+
+        async function uploadStepImage(stepNum, input) {
+            if (!input.files || !input.files[0]) return;
+            const fd = new FormData();
+            fd.append('image', input.files[0]);
+            try {
+                const res = await fetch('/api/followups/upload-image', { method: 'POST', body: fd });
+                const data = await res.json();
+                if (data.success && data.url) {
+                    if (stepImages[stepNum].length >= 6) stepImages[stepNum].shift();
+                    stepImages[stepNum].push(data.url);
+                    availableImages.unshift({ url: data.url, label: 'صورة جديدة', category: 'مرفوعة' });
+                    renderStepImages(stepNum);
+                    showToast('تم رفع الصورة بنجاح');
+                } else {
+                    showToast(data.message || 'فشل رفع الصورة', 'error');
+                }
+            } catch (err) {
+                showToast('حصل خطأ أثناء رفع الصورة', 'error');
+            }
+            input.value = '';
+        }
+
+        function collectFormPayload() {
+            const hoursToMin = (id, defMin) => {
+                const h = parseFloat(document.getElementById(id).value);
+                return Number.isFinite(h) && h > 0 ? Math.round(h * 60) : defMin;
+            };
+            return {
+                isEnabled: document.getElementById('masterEnabled').checked,
+                windowMode: currentMode,
+                targetPageId: document.getElementById('targetPageId').value,
+                skipQuietHours: document.getElementById('skipQuietHours').checked,
+                quietStartHour: Number(document.getElementById('quietStartHour').value) || 0,
+                quietEndHour: Number(document.getElementById('quietEndHour').value) || 9,
+                step1Enabled: document.getElementById('step1Enabled').checked,
+                step1DelayMinutes: hoursToMin('step1DelayHours', 120),
+                step1Text: document.getElementById('step1Text').value,
+                step1Images: stepImages[1],
+                step2Enabled: document.getElementById('step2Enabled').checked,
+                step2DelayMinutes: hoursToMin('step2DelayHours', 1440),
+                step2Text: document.getElementById('step2Text').value,
+                step2Images: stepImages[2],
+                step3Enabled: document.getElementById('step3Enabled').checked,
+                step3DelayMinutes: hoursToMin('step3DelayHours', 2880),
+                step3Text: document.getElementById('step3Text').value,
+                step3Images: stepImages[3]
+            };
+        }
+
+        async function saveFollowupSettings() {
+            const btn = document.getElementById('saveSettingsBtn');
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/followups/settings', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(collectFormPayload())
+                });
+                const json = await res.json();
+                if (json.success) {
+                    showToast('✅ تم حفظ كل إعدادات المتابعات بنجاح');
+                    if (json.data) refreshTables(json.data);
+                } else {
+                    showToast(json.message || 'فشل الحفظ', 'error');
+                }
+            } catch (e) {
+                showToast('فشل الاتصال بالسيرفر', 'error');
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function switchFollowupMode(mode) {
+            currentMode = mode;
+            const applyPreset = confirm(
+                mode === 'ad_7days'
+                    ? 'هل تحب نضبط توقيتات الـ 3 متابعات تلقائياً على نظام الإعلانات 7 أيام (ساعتين / 24 ساعة / 48 ساعة)؟\nاضغط OK لتطبيق التوقيتات أو Cancel لتغيير النظام فقط.'
+                    : 'هل تحب نضبط توقيتات الـ 3 متابعات تلقائياً على نظام الـ 24 ساعة الآمن (ساعتين / 9 ساعات / 21 ساعة)؟\nاضغط OK لتطبيق التوقيتات أو Cancel لتغيير النظام فقط.'
+            );
+            try {
+                const res = await fetch('/api/followups/switch-mode', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ windowMode: mode, applyPreset })
+                });
+                const json = await res.json();
+                if (json.success && json.data?.settings) {
+                    const s = json.data.settings;
+                    document.getElementById('btnMode7d').className = 'mode-btn ' + (mode === 'ad_7days' ? 'active-7d' : '');
+                    document.getElementById('btnMode24h').className = 'mode-btn ' + (mode === 'standard_24h' ? 'active-24h' : '');
+                    document.getElementById('activeModeBadge').textContent = mode === 'standard_24h' ? 'نظام الـ 24 ساعة' : 'نظام الإعلانات 7 أيام';
+                    document.getElementById('step1DelayHours').value = Math.round((s.step1DelayMinutes / 60) * 10) / 10;
+                    document.getElementById('step2DelayHours').value = Math.round((s.step2DelayMinutes / 60) * 10) / 10;
+                    document.getElementById('step3DelayHours').value = Math.round((s.step3DelayMinutes / 60) * 10) / 10;
+                    refreshTables(json.data);
+                    showToast(json.message);
+                }
+            } catch (err) {
+                showToast('حصل خطأ أثناء تبديل النظام', 'error');
+            }
+        }
+
+        async function runFollowupsNow() {
+            const btn = document.getElementById('runCycleBtn');
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/followups/run-now', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ force: true })
+                });
+                const json = await res.json();
+                if (json.success) {
+                    const r = json.result || {};
+                    showToast(`تم الفحص: تم إرسال ${r.sent || 0} | فشل ${r.failed || 0} | في الانتظار ${r.waiting || 0}`, 'info');
+                    if (json.data) refreshTables(json.data);
+                } else {
+                    showToast(json.message || 'فشل التشغيل', 'error');
+                }
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function testSendFollowup(convId, stepNum) {
+            if (!confirm(`هل متأكد تبعت متابعة #${stepNum} لهذه العميلة على الماسنجر دلوقتي؟`)) return;
+            try {
+                const res = await fetch('/api/followups/test-send', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ conversationId: convId, stepNumber: stepNum })
+                });
+                const json = await res.json();
+                if (json.success) {
+                    showToast('✅ تم إرسال المتابعة للعميلة على الماسنجر!');
+                } else {
+                    showToast('تعذر الإرسال: ' + (json.result?.error || json.message || 'خطأ ميتا'), 'error');
+                }
+                if (json.data) refreshTables(json.data);
+            } catch {
+                showToast('خطأ في الاتصال', 'error');
+            }
+        }
+
+        async function toggleConvOptOut(convId, optOut) {
+            const res = await fetch(`/api/followups/conversation/${convId}/opt-out`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ optOut })
+            });
+            const json = await res.json();
+            if (json.success && json.data) {
+                refreshTables(json.data);
+                showToast(optOut ? 'تم استبعاد المحادثة من المتابعات' : 'تمت إعادة التفعيل');
+            }
+        }
+
+        function refreshTables(data) {
+            if (data.stats) {
+                document.getElementById('statPending').textContent = data.stats.pendingCount;
+                document.getElementById('statSent').textContent = data.stats.totalSent;
+                document.getElementById('statOrdered').textContent = data.stats.orderedExcluded;
+                document.getElementById('statHandoff').textContent = data.stats.handoffExcluded;
+            }
+            const qBody = document.getElementById('queueTableBody');
+            const qList = data.queuePreview || [];
+            document.getElementById('queueTabCount').textContent = qList.length;
+            qBody.innerHTML = qList.length === 0
+                ? '<tr><td colspan="6" class="text-center text-white-50 py-4">لا توجد محادثات مؤهلة في الطابور حالياً.</td></tr>'
+                : qList.map(q => `
+                    <tr>
+                        <td><div class="fw-bold text-white">${escapeHtml(q.senderName)}</div><small class="text-white-50">${escapeHtml(q.senderId)}</small></td>
+                        <td>${q.isAdReferral ? '<span class="badge bg-info bg-opacity-25 text-info">إعلان ممول</span>' : '<span class="badge bg-secondary bg-opacity-25 text-white-50">محادثة مباشرة</span>'}</td>
+                        <td>تم إرسال <strong class="text-warning">${q.followupCount} / 3</strong> (التالية: #${q.nextStep})</td>
+                        <td>${q.readyNow ? '<span class="badge bg-success">جاهزة الآن</span>' : (q.reason === 'quiet_hours' ? '<span class="badge bg-warning text-dark">مؤجلة لوقت النوم</span>' : `<span class="text-info">بعد ${Math.floor(q.minutesRemaining/60)} س و ${q.minutesRemaining%60} د</span>`)}</td>
+                        <td><span class="text-white-50">${Math.floor(q.remainingWindowMinutes/60)} ساعة متبقية</span></td>
+                        <td>
+                            <div class="d-flex gap-1">
+                                <button type="button" class="btn btn-outline-info btn-sm py-0 px-2" onclick="testSendFollowup(${q.id}, ${q.nextStep})">إرسال متابعة #${q.nextStep} الآن</button>
+                                <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" onclick="toggleConvOptOut(${q.id}, true)">استبعاد</button>
+                            </div>
+                        </td>
+                    </tr>`).join('');
+
+            const lBody = document.getElementById('logsTableBody');
+            const lList = data.logs || [];
+            document.getElementById('logsTabCount').textContent = lList.length;
+            lBody.innerHTML = lList.length === 0
+                ? '<tr><td colspan="6" class="text-center text-white-50 py-4">لم يتم إرسال أي رسائل متابعة بعد.</td></tr>'
+                : lList.map(l => `
+                    <tr>
+                        <td class="text-white-50">${new Date(l.createdAt).toLocaleString('ar-EG')}</td>
+                        <td class="fw-bold text-white">${escapeHtml(l.senderName || l.senderId)}</td>
+                        <td><span class="badge bg-primary bg-opacity-25 text-info">متابعة #${l.stepNumber}</span></td>
+                        <td>${l.windowModeUsed === 'standard_24h' ? '24 ساعة' : '7 أيام'}</td>
+                        <td>${l.status === 'sent' ? '<span class="badge bg-success">تم الإرسال</span>' : '<span class="badge bg-danger">فشل</span>'}</td>
+                        <td style="max-width:340px;"><div class="text-truncate text-white">${escapeHtml(l.messageSent)}</div>${l.errorMessage ? `<small class="text-danger">${escapeHtml(l.errorMessage)}</small>` : ''}</td>
+                    </tr>`).join('');
+        }
+
+        renderAllStepImages();
+    </script>
+</body>
+</html>

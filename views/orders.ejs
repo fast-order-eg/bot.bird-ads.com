@@ -1,0 +1,801 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>إدارة الأوردرات والويب هوك — <%= (user.settings && user.settings.bot_name) ? user.settings.bot_name : 'AI Whatsapp' %></title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <link href="/style.css" rel="stylesheet">
+    <style>
+        .stat-card {
+            background: rgba(30, 41, 59, 0.65);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+            border-radius: 16px;
+            padding: 16px 18px;
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+        .stat-icon { width: 46px; height: 46px; border-radius: 12px; display: flex; align-items: center; justify-content: center; font-size: 20px; flex-shrink: 0; }
+        .stat-value { font-size: 1.55rem; font-weight: 800; color: #f8fafc; line-height: 1.1; }
+        .stat-label { font-size: 12px; color: #94a3b8; margin-top: 4px; }
+        .table-dark-glass { --bs-table-bg: transparent; --bs-table-color: #e2e8f0; border-color: rgba(255,255,255,0.08); }
+        .code-pill {
+            display: inline-block;
+            background: rgba(212, 175, 55, 0.16);
+            color: #fbbf24;
+            border: 1px solid rgba(212, 175, 55, 0.35);
+            border-radius: 999px;
+            padding: 1px 8px;
+            font-size: 11px;
+            margin: 1px;
+        }
+        pre.json-box {
+            background: #020617;
+            color: #93c5fd;
+            border: 1px solid rgba(255,255,255,0.12);
+            border-radius: 10px;
+            padding: 12px;
+            font-size: 12px;
+            direction: ltr;
+            text-align: left;
+            max-height: 260px;
+            overflow: auto;
+            white-space: pre-wrap;
+        }
+        #toast-container { position: fixed; bottom: 20px; left: 20px; z-index: 9999; }
+    </style>
+</head>
+<body>
+    <%- include('partials/navbar') %>
+    <%- include('partials/sidebar', { handoffCount: typeof handoffCount !== 'undefined' ? handoffCount : 0 }) %>
+
+    <div class="main-content">
+        <!-- Header -->
+        <div class="glass-card p-4 mb-4">
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-3">
+                <div class="d-flex align-items-center gap-3">
+                    <div class="p-3 rounded-3" style="background: linear-gradient(135deg, #10b981, #d4af37);">
+                        <i class="bi bi-cart-check-fill text-dark fs-4"></i>
+                    </div>
+                    <div>
+                        <h4 class="fw-bold text-white mb-1">إدارة الأوردرات والربط مع أوردر سيف 🛒</h4>
+                        <p class="text-white-50 small mb-0">متابعة كل أوردرات "لينا" لحظة بلحظة، وربط واختبار الويب هوك مع سيرفر أوردر سيف من لوحة التحكم مباشرة.</p>
+                    </div>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-outline-light btn-sm px-3" onclick="exportOrdersCsv()">
+                        <i class="bi bi-download me-1"></i> تصدير CSV
+                    </button>
+                    <button type="button" class="btn btn-outline-info btn-sm px-3" onclick="openGovsModal()">
+                        <i class="bi bi-geo-alt me-1"></i> جدول الـ 27 محافظة
+                    </button>
+                    <button type="button" class="btn btn-warning text-dark btn-sm px-3 fw-bold" data-bs-toggle="modal" data-bs-target="#newOrderModal">
+                        <i class="bi bi-plus-lg me-1"></i> إضافة أوردر تجريبي / يدوي
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Quick Stats -->
+        <div class="row g-3 mb-4">
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background: rgba(56, 189, 248, 0.15); color: #38bdf8;"><i class="bi bi-bag-fill"></i></div>
+                    <div>
+                        <div class="stat-value" id="statTotalOrders"><%= stats.totalOrders %></div>
+                        <div class="stat-label">إجمالي الأوردرات (<span id="statTodayOrders"><%= stats.todayOrders %></span> اليوم)</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background: rgba(212, 175, 55, 0.15); color: #d4af37;"><i class="bi bi-cash-stack"></i></div>
+                    <div>
+                        <div class="stat-value" id="statTotalRevenue"><%= Math.round(stats.totalRevenue) %> ج</div>
+                        <div class="stat-label">إجمالي المبيعات (شامل الشحن)</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background: rgba(16, 185, 129, 0.15); color: #10b981;"><i class="bi bi-cloud-check-fill"></i></div>
+                    <div>
+                        <div class="stat-value" id="statWebhookSent"><%= stats.webhookSent %></div>
+                        <div class="stat-label">وصلت للويب هوك بنجاح</div>
+                    </div>
+                </div>
+            </div>
+            <div class="col-6 col-lg-3">
+                <div class="stat-card">
+                    <div class="stat-icon" style="background: rgba(239, 68, 68, 0.15); color: #ef4444;"><i class="bi bi-exclamation-triangle-fill"></i></div>
+                    <div>
+                        <div class="stat-value" id="statWebhookFailed"><%= stats.webhookFailed %></div>
+                        <div class="stat-label">فشل إرسالها (تحتاج إعادة)</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Webhook Configuration & Live Test Panel -->
+        <div class="glass-card p-4 mb-4">
+            <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+                <div>
+                    <h5 class="fw-bold text-white mb-0"><i class="bi bi-plug-fill text-warning me-2"></i> إعدادات واختبار الويب هوك (ربط أوردر سيف)</h5>
+                    <small class="text-white-50">حط رابط الويب هوك ومفتاح الأمان واضغط "اختبار عملي" للتأكد من تسجيل الأوردرات على أوردر سيف.</small>
+                </div>
+                <div class="form-check form-switch d-flex align-items-center gap-2 m-0">
+                    <input class="form-check-input" type="checkbox" id="whEnabled" style="width: 3rem; height: 1.5rem;" <%= config.webhookEnabled ? 'checked' : '' %>>
+                    <label class="form-check-label fw-bold text-white" for="whEnabled">إرسال تلقائي فور تقفيل الأوردر</label>
+                </div>
+            </div>
+
+            <div class="row g-3">
+                <div class="col-12 col-lg-6">
+                    <label class="form-label text-white-50 small fw-bold">رابط الويب هوك (Webhook URL)</label>
+                    <input type="url" dir="ltr" id="whUrl" class="form-control" placeholder="https://deja.ordersaif.com/api/bot-webhook/orders" value="<%= config.webhookUrl || '' %>">
+                </div>
+                <div class="col-6 col-lg-2">
+                    <label class="form-label text-white-50 small fw-bold">الطريقة (Method)</label>
+                    <select id="whMethod" class="form-select bg-dark text-white border-secondary">
+                        <option value="POST" <%= config.httpMethod !== 'PUT' ? 'selected' : '' %>>POST</option>
+                        <option value="PUT" <%= config.httpMethod === 'PUT' ? 'selected' : '' %>>PUT</option>
+                    </select>
+                </div>
+                <div class="col-6 col-lg-4">
+                    <label class="form-label text-white-50 small fw-bold">تنسيق البيانات المرسلة</label>
+                    <select id="whFormat" class="form-select bg-dark text-white border-secondary">
+                        <option value="ordersaif" <%= config.payloadFormat !== 'standard' ? 'selected' : '' %>>تنسيق أوردر سيف (OrderSaif + governorate_id + piecesSelections)</option>
+                        <option value="standard" <%= config.payloadFormat === 'standard' ? 'selected' : '' %>>JSON قياسي مسطّح</option>
+                    </select>
+                </div>
+
+                <div class="col-12 col-md-4 col-lg-3">
+                    <label class="form-label text-white-50 small fw-bold">اسم هيدر الأمان (Header)</label>
+                    <input type="text" dir="ltr" id="whHeaderName" class="form-control" placeholder="X-API-KEY" value="<%= config.authHeaderName || 'X-API-KEY' %>">
+                </div>
+                <div class="col-12 col-md-8 col-lg-4">
+                    <label class="form-label text-white-50 small fw-bold">المفتاح السري / التوكن (Secret / Bearer)</label>
+                    <div class="input-group">
+                        <input type="password" dir="ltr" id="whHeaderValue" class="form-control" placeholder="اختياري: اكتب المفتاح السري هنا" value="<%= config.authHeaderValue || '' %>">
+                        <button type="button" class="btn btn-outline-secondary" onclick="toggleSecretVisibility()"><i class="bi bi-eye"></i></button>
+                    </div>
+                </div>
+                <div class="col-6 col-lg-2">
+                    <label class="form-label text-white-50 small fw-bold">ID المنتج في أوردر سيف</label>
+                    <input type="number" id="whProductId" class="form-control" value="<%= config.defaultProductId || 61 %>">
+                </div>
+                <div class="col-6 col-lg-3">
+                    <label class="form-label text-white-50 small fw-bold">اسم المنتج في أوردر سيف</label>
+                    <input type="text" id="whProductName" class="form-control" value="<%= config.defaultProductName || 'طباقية كابتشينو 3×1' %>">
+                </div>
+            </div>
+
+            <div class="d-flex flex-wrap align-items-center justify-content-between gap-2 mt-3 pt-3 border-top border-secondary border-opacity-25">
+                <div class="small text-white-50" id="lastTestSummary">
+                    <% if (config.lastTestAt) { %>
+                        آخر اختبار: <strong class="<%= config.lastTestStatus === 'success' ? 'text-success' : 'text-danger' %>">
+                            <%= config.lastTestStatus === 'success' ? 'نجح ✅' : 'فشل ❌' %> (HTTP <%= config.lastTestHttpCode || 0 %>)
+                        </strong> — <%= new Date(config.lastTestAt).toLocaleString('ar-EG') %>
+                    <% } else { %>
+                        لم يتم إجراء اختبار للويب هوك بعد.
+                    <% } %>
+                </div>
+                <div class="d-flex flex-wrap gap-2">
+                    <button type="button" class="btn btn-outline-light btn-sm" onclick="openSchemaModal()">
+                        <i class="bi bi-code-slash me-1"></i> عرض JSON أوردر سيف للمطور
+                    </button>
+                    <button type="button" class="btn btn-info text-dark btn-sm fw-bold px-3" onclick="openTestWebhookModal()">
+                        <i class="bi bi-lightning-charge-fill me-1"></i> اختبار الويب هوك عملياً
+                    </button>
+                    <button type="button" class="btn btn-warning text-dark btn-sm fw-bold px-4" onclick="saveWebhookConfig()">
+                        <i class="bi bi-save me-1"></i> حفظ إعدادات الويب هوك
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Orders Filter & Table -->
+        <div class="glass-card p-4">
+            <div class="row g-2 mb-3 align-items-center">
+                <div class="col-12 col-md-5">
+                    <input type="text" id="filterSearch" class="form-control form-control-sm" placeholder="ابحث بالاسم، الموبايل، الكود، العنوان أو المرجع..." oninput="debouncedLoadOrders()">
+                </div>
+                <div class="col-6 col-md-3">
+                    <select id="filterStatus" class="form-select form-select-sm bg-dark text-white border-secondary" onchange="loadOrders()">
+                        <option value="all">كل حالات الأوردر</option>
+                        <option value="new">جديد</option>
+                        <option value="confirmed">مؤكد</option>
+                        <option value="shipped">تم الشحن</option>
+                        <option value="cancelled">ملغي</option>
+                    </select>
+                </div>
+                <div class="col-6 col-md-3">
+                    <select id="filterWebhookStatus" class="form-select form-select-sm bg-dark text-white border-secondary" onchange="loadOrders()">
+                        <option value="all">كل حالات الويب هوك</option>
+                        <option value="sent">تم الإرسال لأوردر سيف</option>
+                        <option value="failed">فشل الإرسال</option>
+                        <option value="pending">قيد الانتظار</option>
+                        <option value="not_configured">محلي فقط (غير مربوط)</option>
+                    </select>
+                </div>
+                <div class="col-12 col-md-1 text-end">
+                    <button type="button" class="btn btn-outline-secondary btn-sm w-100" onclick="loadOrders()"><i class="bi bi-arrow-clockwise"></i></button>
+                </div>
+            </div>
+
+            <div class="table-responsive">
+                <table class="table table-dark-glass align-middle small mb-0">
+                    <thead>
+                        <tr class="text-white-50">
+                            <th>#</th>
+                            <th>العميلة</th>
+                            <th>الموبايل</th>
+                            <th>المحافظة والعنوان</th>
+                            <th>القطع والأكواد</th>
+                            <th>الحساب (ج.م)</th>
+                            <th>حالة الأوردر</th>
+                            <th>الويب هوك</th>
+                            <th>تحكم</th>
+                        </tr>
+                    </thead>
+                    <tbody id="ordersTableBody"></tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- Test Webhook Modal -->
+    <div class="modal fade" id="testWebhookModal" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content bg-dark text-white border border-secondary">
+                <div class="modal-header border-secondary">
+                    <h6 class="modal-title fw-bold"><i class="bi bi-lightning-charge-fill text-info me-1"></i> اختبار إرسال أوردر تجريبي للويب هوك</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="text-white-50 small">بيبعت طلب حي فوراً للرابط المكتوب فوق ويعرض لك كود الاستجابة ورد السيرفر بدون ما يلوّث جدول الأوردرات الحقيقية (أو اختر أوردر حقيقي لإعادة اختباره).</p>
+                    <div class="row g-2 mb-3">
+                        <div class="col-12 col-md-6">
+                            <label class="form-label small text-white-50">اسم العميلة</label>
+                            <input type="text" id="testName" class="form-control form-control-sm" value="سارة أحمد محمود (اختبار)">
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="form-label small text-white-50">الموبايل</label>
+                            <input type="text" id="testPhone" class="form-control form-control-sm" value="01012345678">
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="form-label small text-white-50">المحافظة</label>
+                            <select id="testGov" class="form-select form-select-sm bg-dark text-white border-secondary">
+                                <% governorates.forEach(g => { %>
+                                    <option value="<%= g.name %>" data-price="<%= g.price %>" <%= g.name === 'القاهرة' ? 'selected' : '' %>><%= g.name %> (<%= g.price %>ج)</option>
+                                <% }) %>
+                            </select>
+                        </div>
+                        <div class="col-12 col-md-6">
+                            <label class="form-label small text-white-50">العنوان</label>
+                            <input type="text" id="testAddr" class="form-control form-control-sm" value="15 شارع عباس العقاد، مدينة نصر">
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="form-label small text-white-50">الأكواد (مفصولة بفاصلة)</label>
+                            <input type="text" id="testCodes" class="form-control form-control-sm" value="51, 85">
+                        </div>
+                        <div class="col-6 col-md-3">
+                            <label class="form-label small text-white-50">سعر القطع (ج)</label>
+                            <input type="number" id="testProductsPrice" class="form-control form-control-sm" value="380">
+                        </div>
+                    </div>
+
+                    <button type="button" class="btn btn-info text-dark fw-bold w-100 mb-3" id="executeTestBtn" onclick="executeWebhookTest()">
+                        <i class="bi bi-send-fill me-1"></i> إرسال الطلب التجريبي الآن وفحص النتيجة
+                    </button>
+
+                    <div id="testResultBox" class="d-none">
+                        <div id="testResultAlert" class="alert py-2 px-3 small fw-bold mb-2"></div>
+                        <label class="small text-white-50 fw-bold">البيانات المرسلة (JSON Payload):</label>
+                        <pre class="json-box mb-2" id="testSentPayload"></pre>
+                        <label class="small text-white-50 fw-bold">رد السيرفر المستلم (Response Body):</label>
+                        <pre class="json-box mb-0" id="testResponseBody"></pre>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- New Manual / Simulated Order Modal -->
+    <div class="modal fade" id="newOrderModal" tabindex="-1">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content bg-dark text-white border border-secondary">
+                <div class="modal-header border-secondary">
+                    <h6 class="modal-title fw-bold">إضافة أوردر جديد (يدوي أو لتجربة الإرسال)</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="row g-2">
+                        <div class="col-12">
+                            <label class="form-label small text-white-50">اسم العميلة الثلاثي</label>
+                            <input type="text" id="newCustName" class="form-control form-control-sm" placeholder="مثال: سارة أحمد محمود">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small text-white-50">رقم الموبايل</label>
+                            <input type="text" id="newPhone" class="form-control form-control-sm" placeholder="01012345678">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small text-white-50">المحافظة</label>
+                            <select id="newGov" class="form-select form-select-sm bg-dark text-white border-secondary" onchange="syncNewOrderShipping()">
+                                <% governorates.forEach(g => { %>
+                                    <option value="<%= g.name %>" data-price="<%= g.price %>"><%= g.name %> (<%= g.price %>ج)</option>
+                                <% }) %>
+                            </select>
+                        </div>
+                        <div class="col-12">
+                            <label class="form-label small text-white-50">العنوان بالتفصيل</label>
+                            <input type="text" id="newAddr" class="form-control form-control-sm" placeholder="الشارع + رقم العمارة + علامة مميزة">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label small text-white-50">الكمية</label>
+                            <input type="number" min="1" id="newQty" class="form-control form-control-sm" value="2">
+                        </div>
+                        <div class="col-8">
+                            <label class="form-label small text-white-50">الأكواد</label>
+                            <input type="text" id="newCodes" class="form-control form-control-sm" value="51, 85">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small text-white-50">سعر القطع (ج)</label>
+                            <input type="number" id="newProdPrice" class="form-control form-control-sm" value="380">
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small text-white-50">سعر الشحن (ج)</label>
+                            <input type="number" id="newShipPrice" class="form-control form-control-sm" value="60">
+                        </div>
+                        <div class="col-12 mt-2">
+                            <div class="form-check">
+                                <input class="form-check-input" type="checkbox" id="newDispatchNow" checked>
+                                <label class="form-check-label small" for="newDispatchNow">إرسال للويب هوك فوراً (لو الرابط مكتوب)</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer border-secondary">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">إلغاء</button>
+                    <button type="button" class="btn btn-warning text-dark btn-sm fw-bold" onclick="createManualOrder()">حفظ الأوردر</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Order Details Modal -->
+    <div class="modal fade" id="orderDetailsModal" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content bg-dark text-white border border-secondary">
+                <div class="modal-header border-secondary">
+                    <h6 class="modal-title fw-bold">تفاصيل الأوردر #<span id="detOrderId"></span></h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body" id="orderDetailsBody"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Schema Modal -->
+    <div class="modal fade" id="schemaModal" tabindex="-1">
+        <div class="modal-dialog modal-lg modal-dialog-centered">
+            <div class="modal-content bg-dark text-white border border-secondary">
+                <div class="modal-header border-secondary">
+                    <h6 class="modal-title fw-bold">شكل البيانات اللي بتتبعت أوتوماتيك لسيرفر أوردر سيف</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-white-50">ابعت الشكل ده لمبرمج أوردر سيف عشان يجهز عليه الـ Webhook (بيشمل أرقام المحافظات الرسمية في أوردر سيف + هيكل <code>items</code> و<code>piecesSelections</code> بالظبط):</p>
+                    <pre class="json-box" id="schemaPre"></pre>
+                    <div class="alert alert-dark border-secondary small text-white-50 mb-0">
+                        <strong class="text-white">رد متوقع من أوردر سيف:</strong> أي استجابة <code>HTTP 200 / 201</code> بصيغة JSON مثل <code>{"success": true, "data": {"id": 999, "reference_number": "ORD-12345"}}</code> وهيتسجل رقم المرجع عندنا فوراً قدام الأوردر.
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Governorates Modal -->
+    <div class="modal fade" id="govsModal" tabindex="-1">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content bg-dark text-white border border-secondary">
+                <div class="modal-header border-secondary">
+                    <h6 class="modal-title fw-bold">خريطة الـ 27 محافظة (أرقام أوردر سيف)</h6>
+                    <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <button type="button" class="btn btn-outline-info btn-sm mb-2 w-100" onclick="refreshGovs()">تحديث المحافظات والأسعار مباشرة من أوردر سيف</button>
+                    <div class="table-responsive" style="max-height:360px;">
+                        <table class="table table-dark-glass table-sm small mb-0">
+                            <thead><tr><th>ID في أوردر سيف</th><th>المحافظة</th><th>الشحن</th></tr></thead>
+                            <tbody id="govsTableBody">
+                                <% governorates.forEach(g => { %>
+                                    <tr><td class="text-info fw-bold"><%= g.id %></td><td><%= g.name %></td><td><%= g.price %> ج</td></tr>
+                                <% }) %>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast-container"></div>
+
+    <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script>
+        let ordersList = <%- JSON.stringify(orders || []).replace(/</g, '\\u003c') %>;
+        let searchTimer = null;
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function parseArr(raw) {
+            if (Array.isArray(raw)) return raw;
+            if (!raw) return [];
+            try { const p = JSON.parse(raw); return Array.isArray(p) ? p : [p]; } catch { return [String(raw)]; }
+        }
+
+        function showToast(msg, type = 'success') {
+            const c = document.getElementById('toast-container');
+            const id = 't_' + Date.now();
+            const bg = type === 'error' ? 'bg-danger' : (type === 'info' ? 'bg-info text-dark' : 'bg-success');
+            c.insertAdjacentHTML('beforeend', `<div id="${id}" class="toast show ${bg} text-white border-0 mb-2"><div class="toast-body fw-bold">${escapeHtml(msg)}</div></div>`);
+            setTimeout(() => document.getElementById(id)?.remove(), 4000);
+        }
+
+        function toggleSecretVisibility() {
+            const inp = document.getElementById('whHeaderValue');
+            inp.type = inp.type === 'password' ? 'text' : 'password';
+        }
+
+        function syncNewOrderShipping() {
+            const sel = document.getElementById('newGov');
+            const price = sel.options[sel.selectedIndex]?.dataset?.price;
+            if (price) document.getElementById('newShipPrice').value = price;
+        }
+
+        function getWebhookFormValues() {
+            return {
+                webhookEnabled: document.getElementById('whEnabled').checked,
+                webhookUrl: document.getElementById('whUrl').value.trim(),
+                httpMethod: document.getElementById('whMethod').value,
+                payloadFormat: document.getElementById('whFormat').value,
+                authHeaderName: document.getElementById('whHeaderName').value.trim(),
+                authHeaderValue: document.getElementById('whHeaderValue').value.trim(),
+                defaultProductId: Number(document.getElementById('whProductId').value) || 61,
+                defaultProductName: document.getElementById('whProductName').value.trim()
+            };
+        }
+
+        function renderOrdersTable(list) {
+            ordersList = list || [];
+            const tbody = document.getElementById('ordersTableBody');
+            if (ordersList.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="9" class="text-center text-white-50 py-5">لا توجد أوردرات مطابقة حالياً — أول ما "لينا" تقفل أوردر أو تضيف أوردر تجريبي هيظهر هنا فوراً.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = ordersList.map(o => {
+                const phones = parseArr(o.phones);
+                const codes = parseArr(o.codes);
+                let whBadge = '<span class="badge bg-secondary bg-opacity-25 text-white-50">محلي فقط</span>';
+                if (o.webhookStatus === 'sent') whBadge = `<span class="badge bg-success">وصلت ✅</span>${o.externalReference ? `<div class="text-info mt-1" style="font-size:11px;">${escapeHtml(o.externalReference)}</div>` : ''}`;
+                else if (o.webhookStatus === 'failed') whBadge = `<span class="badge bg-danger">فشل (${o.webhookHttpCode || 'خطأ'})</span>`;
+                else if (o.webhookStatus === 'pending') whBadge = '<span class="badge bg-warning text-dark">جاري الإرسال</span>';
+
+                return `
+                    <tr>
+                        <td class="text-white-50 fw-bold">#${o.id}</td>
+                        <td>
+                            <div class="fw-bold text-white">${escapeHtml(o.customerName)}</div>
+                            <small class="text-white-50">${escapeHtml(o.pageName || '')}${o.accountName ? ' • ' + escapeHtml(o.accountName) : ''}</small>
+                        </td>
+                        <td dir="ltr" class="text-end">${phones.map(p => `<div>${escapeHtml(p)}</div>`).join('')}</td>
+                        <td style="max-width:210px;">
+                            <div class="fw-semibold text-info">${escapeHtml(o.governorate || '-')} ${o.governorateId ? `<small class="text-white-50">(${o.governorateId})</small>` : ''}</div>
+                            <div class="text-truncate text-white-50" title="${escapeHtml(o.address)}">${escapeHtml(o.address)}</div>
+                        </td>
+                        <td>
+                            <div class="text-white fw-bold">${o.quantity} قطعة</div>
+                            <div>${codes.map(c => `<span class="code-pill">${escapeHtml(c)}</span>`).join('')}</div>
+                        </td>
+                        <td>
+                            <div class="fw-bold text-warning">${Number(o.totalPrice)} ج</div>
+                            <small class="text-white-50">${Number(o.productsPrice)} + ${Number(o.shippingPrice)} شحن</small>
+                        </td>
+                        <td>
+                            <select class="form-select form-select-sm bg-dark text-white border-secondary" style="min-width:110px;" onchange="updateOrderStatus(${o.id}, this.value)">
+                                <option value="new" ${o.status === 'new' ? 'selected' : ''}>جديد</option>
+                                <option value="confirmed" ${o.status === 'confirmed' ? 'selected' : ''}>مؤكد</option>
+                                <option value="shipped" ${o.status === 'shipped' ? 'selected' : ''}>تم الشحن</option>
+                                <option value="cancelled" ${o.status === 'cancelled' ? 'selected' : ''}>ملغي</option>
+                            </select>
+                        </td>
+                        <td>${whBadge}</td>
+                        <td>
+                            <div class="d-flex gap-1">
+                                <button type="button" class="btn btn-outline-light btn-sm py-0 px-2" title="التفاصيل" onclick="showOrderDetails(${o.id})"><i class="bi bi-eye"></i></button>
+                                <button type="button" class="btn btn-outline-info btn-sm py-0 px-2" title="إرسال للويب هوك" onclick="sendSingleWebhook(${o.id})"><i class="bi bi-send"></i></button>
+                                <button type="button" class="btn btn-outline-danger btn-sm py-0 px-2" title="حذف" onclick="deleteOrder(${o.id})"><i class="bi bi-trash"></i></button>
+                            </div>
+                        </td>
+                    </tr>`;
+            }).join('');
+        }
+
+        function updateStatsDisplay(stats) {
+            if (!stats) return;
+            document.getElementById('statTotalOrders').textContent = stats.totalOrders;
+            document.getElementById('statTodayOrders').textContent = stats.todayOrders;
+            document.getElementById('statTotalRevenue').textContent = Math.round(stats.totalRevenue) + ' ج';
+            document.getElementById('statWebhookSent').textContent = stats.webhookSent;
+            document.getElementById('statWebhookFailed').textContent = stats.webhookFailed;
+        }
+
+        function debouncedLoadOrders() {
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(loadOrders, 350);
+        }
+
+        async function loadOrders() {
+            const params = new URLSearchParams({
+                search: document.getElementById('filterSearch').value || '',
+                status: document.getElementById('filterStatus').value || 'all',
+                webhookStatus: document.getElementById('filterWebhookStatus').value || 'all'
+            });
+            const res = await fetch('/api/orders?' + params.toString());
+            const json = await res.json();
+            if (json.success) {
+                renderOrdersTable(json.orders);
+                updateStatsDisplay(json.stats);
+            }
+        }
+
+        async function saveWebhookConfig() {
+            const res = await fetch('/api/orders/webhook-config', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(getWebhookFormValues())
+            });
+            const json = await res.json();
+            showToast(json.success ? '✅ تم حفظ إعدادات الويب هوك' : (json.message || 'فشل الحفظ'), json.success ? 'success' : 'error');
+        }
+
+        function openTestWebhookModal() {
+            document.getElementById('testResultBox').classList.add('d-none');
+            new bootstrap.Modal(document.getElementById('testWebhookModal')).show();
+        }
+
+        async function executeWebhookTest() {
+            const cfg = getWebhookFormValues();
+            if (!cfg.webhookUrl) {
+                showToast('من فضلك اكتب رابط الويب هوك فوق الأول علشان أقدر أختبره', 'error');
+                return;
+            }
+            const btn = document.getElementById('executeTestBtn');
+            btn.disabled = true;
+            try {
+                const govSel = document.getElementById('testGov');
+                const shipPrice = Number(govSel.options[govSel.selectedIndex]?.dataset?.price || 60);
+                const prodPrice = Number(document.getElementById('testProductsPrice').value) || 380;
+                const codes = document.getElementById('testCodes').value.split(',').map(s => s.trim()).filter(Boolean);
+                const payload = {
+                    ...cfg,
+                    testOrder: {
+                        customerName: document.getElementById('testName').value,
+                        phone: document.getElementById('testPhone').value,
+                        governorate: govSel.value,
+                        address: document.getElementById('testAddr').value,
+                        codes,
+                        quantity: codes.length || 1,
+                        productsPrice: prodPrice,
+                        shippingPrice: shipPrice,
+                        totalPrice: prodPrice + shipPrice
+                    }
+                };
+                const res = await fetch('/api/orders/webhook-test', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const json = await res.json();
+                const r = json.result || {};
+                const box = document.getElementById('testResultBox');
+                const alertEl = document.getElementById('testResultAlert');
+                box.classList.remove('d-none');
+                if (r.ok) {
+                    alertEl.className = 'alert alert-success py-2 px-3 small fw-bold mb-2';
+                    alertEl.textContent = `✅ الاختبار نجح! كود الاستجابة HTTP ${r.httpCode} في ${r.durationMs}ms`;
+                } else {
+                    alertEl.className = 'alert alert-danger py-2 px-3 small fw-bold mb-2';
+                    alertEl.textContent = `❌ فشل الاتصال: ${r.error || 'خطأ'} (HTTP ${r.httpCode || 0})`;
+                }
+                document.getElementById('testSentPayload').textContent = JSON.stringify(r.sentPayload || {}, null, 2);
+                document.getElementById('testResponseBody').textContent = r.responseText || '(لا يوجد رد نصي من السيرفر)';
+            } finally {
+                btn.disabled = false;
+            }
+        }
+
+        async function createManualOrder() {
+            const govSel = document.getElementById('newGov');
+            const payload = {
+                customerName: document.getElementById('newCustName').value,
+                phones: document.getElementById('newPhone').value,
+                governorate: govSel.value,
+                address: document.getElementById('newAddr').value,
+                quantity: Number(document.getElementById('newQty').value) || 1,
+                codes: document.getElementById('newCodes').value,
+                productsPrice: Number(document.getElementById('newProdPrice').value) || 0,
+                shippingPrice: Number(document.getElementById('newShipPrice').value) || 0,
+                dispatchNow: document.getElementById('newDispatchNow').checked
+            };
+            const res = await fetch('/api/orders', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload)
+            });
+            const json = await res.json();
+            if (json.success) {
+                bootstrap.Modal.getInstance(document.getElementById('newOrderModal')).hide();
+                renderOrdersTable(json.orders);
+                updateStatsDisplay(json.stats);
+                showToast(json.webhookResult?.ok ? '✅ تم حفظ الأوردر وإرساله للويب هوك' : '✅ تم حفظ الأوردر');
+            } else {
+                showToast(json.message || 'فشل الحفظ', 'error');
+            }
+        }
+
+        async function updateOrderStatus(id, status) {
+            const res = await fetch(`/api/orders/${id}/status`, {
+                method: 'PATCH',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ status })
+            });
+            const json = await res.json();
+            if (json.success) {
+                updateStatsDisplay(json.stats);
+                showToast('تم تحديث حالة الأوردر');
+            }
+        }
+
+        async function sendSingleWebhook(id) {
+            const res = await fetch(`/api/orders/${id}/send-webhook`, { method: 'POST' });
+            const json = await res.json();
+            if (json.orders) renderOrdersTable(json.orders);
+            if (json.stats) updateStatsDisplay(json.stats);
+            if (json.success) {
+                showToast(`✅ تم إرسال الأوردر #${id} للويب هوك (HTTP ${json.result?.httpCode})`);
+            } else {
+                showToast(`❌ فشل إرسال الأوردر #${id}: ${json.result?.error || json.result?.reason || json.message}`, 'error');
+            }
+        }
+
+        async function deleteOrder(id) {
+            if (!confirm(`متأكد تحذف الأوردر #${id}؟`)) return;
+            const res = await fetch(`/api/orders/${id}`, { method: 'DELETE' });
+            const json = await res.json();
+            if (json.success) {
+                renderOrdersTable(json.orders);
+                updateStatsDisplay(json.stats);
+                showToast('تم حذف الأوردر');
+            }
+        }
+
+        function showOrderDetails(id) {
+            const o = ordersList.find(x => x.id === id);
+            if (!o) return;
+            document.getElementById('detOrderId').textContent = o.id;
+            const phones = parseArr(o.phones).join(' / ');
+            const codes = parseArr(o.codes).join(' , ');
+            document.getElementById('orderDetailsBody').innerHTML = `
+                <div class="row g-2 small mb-3">
+                    <div class="col-6"><strong>العميلة:</strong> ${escapeHtml(o.customerName)}</div>
+                    <div class="col-6"><strong>حساب فيسبوك:</strong> ${escapeHtml(o.accountName || '-')}</div>
+                    <div class="col-6"><strong>الموبايل:</strong> <span dir="ltr">${escapeHtml(phones)}</span></div>
+                    <div class="col-6"><strong>المحافظة:</strong> ${escapeHtml(o.governorate)} (ID: ${o.governorateId || '-'})</div>
+                    <div class="col-12"><strong>العنوان:</strong> ${escapeHtml(o.address)}</div>
+                    <div class="col-4"><strong>الكمية:</strong> ${o.quantity}</div>
+                    <div class="col-8"><strong>الأكواد:</strong> ${escapeHtml(codes)}</div>
+                    <div class="col-12"><strong>الحساب:</strong> ${o.productsPrice} ج + ${o.shippingPrice} ج شحن = <strong class="text-warning">${o.totalPrice} ج</strong></div>
+                    <div class="col-6"><strong>حالة الويب هوك:</strong> ${escapeHtml(o.webhookStatus)} (HTTP ${o.webhookHttpCode || '-'})</div>
+                    <div class="col-6"><strong>الرقم المرجعي الخارجي:</strong> ${escapeHtml(o.externalReference || o.externalOrderId || '-')}</div>
+                </div>
+                <label class="small text-white-50 fw-bold">آخر رد من سيرفر الويب هوك:</label>
+                <pre class="json-box mb-0">${escapeHtml(o.webhookResponse || 'لم يتم الإرسال بعد')}</pre>
+            `;
+            new bootstrap.Modal(document.getElementById('orderDetailsModal')).show();
+        }
+
+        function openSchemaModal() {
+            const cfg = getWebhookFormValues();
+            const sample = {
+                source: 'messenger_bot',
+                bot_order_id: 101,
+                page_id: '1441196149085270',
+                page_name: 'Deja hegab',
+                fb_account_name: 'Sara Ahmed',
+                customer_name: 'سارة أحمد محمود',
+                customer_phone: '01012345678',
+                secondary_phone: null,
+                phones: ['01012345678'],
+                governorate_id: 841,
+                governorate_name: 'القاهرة',
+                customer_address: '15 شارع عباس العقاد، مدينة نصر',
+                payment_method: 'cod',
+                quantity: 2,
+                codes: ['51', '85'],
+                products_price: 380,
+                shipping_price: 60,
+                total_price: 440,
+                items: [{
+                    id: cfg.defaultProductId || 61,
+                    name: `${cfg.defaultProductName || 'طباقية كابتشينو 3×1'} (2 قطع)`,
+                    price: 380,
+                    qty: 1,
+                    selectedSize: null,
+                    selectedColor: null,
+                    options: { 'الكود': 'ق1: كود 51 | ق2: كود 85' },
+                    piecesSelections: [
+                        { size: null, color: null, options: { 'الكود': 'كود 51' } },
+                        { size: null, color: null, options: { 'الكود': 'كود 85' } }
+                    ]
+                }]
+            };
+            document.getElementById('schemaPre').textContent = JSON.stringify(sample, null, 2);
+            new bootstrap.Modal(document.getElementById('schemaModal')).show();
+        }
+
+        function openGovsModal() {
+            new bootstrap.Modal(document.getElementById('govsModal')).show();
+        }
+
+        async function refreshGovs() {
+            const res = await fetch('/api/orders/refresh-governorates', { method: 'POST' });
+            const json = await res.json();
+            if (json.success && Array.isArray(json.governorates)) {
+                document.getElementById('govsTableBody').innerHTML = json.governorates
+                    .map(g => `<tr><td class="text-info fw-bold">${g.id}</td><td>${escapeHtml(g.name)}</td><td>${g.price} ج</td></tr>`).join('');
+                showToast(`✅ تم تحديث ${json.count} محافظة من أوردر سيف`);
+            }
+        }
+
+        function exportOrdersCsv() {
+            const headers = ['ID', 'التاريخ', 'العميلة', 'حساب فيسبوك', 'الموبايل', 'المحافظة', 'العنوان', 'الكمية', 'الأكواد', 'المنتج', 'الشحن', 'الإجمالي', 'الحالة', 'حالة الويب هوك', 'المرجع الخارجي'];
+            const rows = ordersList.map(o => [
+                o.id,
+                new Date(o.createdAt).toLocaleString('ar-EG'),
+                o.customerName,
+                o.accountName || '',
+                parseArr(o.phones).join(' / '),
+                o.governorate || '',
+                (o.address || '').replace(/[\r\n]+/g, ' '),
+                o.quantity,
+                parseArr(o.codes).join(' - '),
+                o.productsPrice,
+                o.shippingPrice,
+                o.totalPrice,
+                o.status,
+                o.webhookStatus,
+                o.externalReference || ''
+            ].map(v => `"${String(v).replace(/"/g, '""')}"`).join(','));
+            const csv = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+            const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+            const a = document.createElement('a');
+            a.href = URL.createObjectURL(blob);
+            a.download = `orders_${new Date().toISOString().slice(0, 10)}.csv`;
+            a.click();
+        }
+
+        renderOrdersTable(ordersList);
+    </script>
+</body>
+</html>

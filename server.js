@@ -32,6 +32,11 @@ import TeachMessage from './models/TeachMessage.js';
 import Product from './models/Product.js';
 import InteractiveButton from './models/InteractiveButton.js';
 import MessengerPageAccount from './models/MessengerPageAccount.js';
+import MessengerOrder from './models/MessengerOrder.js';
+import OrderWebhookConfig from './models/OrderWebhookConfig.js';
+import FollowupSettings from './models/FollowupSettings.js';
+import FollowupLog from './models/FollowupLog.js';
+import { runAllUsersFollowupsCycle } from './services/followupService.js';
 
 // Routes
 import authRoutes from './routes/auth.js';
@@ -39,6 +44,7 @@ import adminRoutes from './routes/admin.js';
 import apiDashboardRoutes from './routes/api_dashboard.js';
 import dashboardRoutes from './routes/dashboard.js';
 import messengerRoutes from './routes/messenger.js';
+import followupsOrdersRoutes from './routes/followupsOrders.js';
 
 dotenv.config({ override: true });
 
@@ -131,6 +137,7 @@ app.use('/admin', adminRoutes);
 app.use('/dashboard', dashboardRoutes);
 app.use('/api/bot', apiDashboardRoutes);
 app.use('/', messengerRoutes); // Messenger Webhook + Dashboard routes
+app.use('/', followupsOrdersRoutes); // Followups & Orders pages + APIs
 
 app.use((err, req, res, next) => {
     console.error('⚠️ [Server Error Handled]', err.stack);
@@ -161,6 +168,32 @@ sequelize.sync().then(async () => {
     try {
         await sequelize.query('ALTER TABLE messenger_pages ADD COLUMN isSystemUser BOOLEAN DEFAULT false;');
     } catch (e) {}
+
+    // ترقية أعمدة المتابعات والأوردرات في جدول المحادثات بأمان
+    const convAlterColumns = [
+        'ALTER TABLE messenger_conversations ADD COLUMN lastCustomerMessageAt DATETIME NULL;',
+        'ALTER TABLE messenger_conversations ADD COLUMN lastBotReplyAt DATETIME NULL;',
+        'ALTER TABLE messenger_conversations ADD COLUMN isAdReferral TINYINT(1) DEFAULT 0;',
+        'ALTER TABLE messenger_conversations ADD COLUMN referralSource VARCHAR(255) NULL;',
+        'ALTER TABLE messenger_conversations ADD COLUMN orderCompleted TINYINT(1) DEFAULT 0;',
+        'ALTER TABLE messenger_conversations ADD COLUMN followupCount INT DEFAULT 0;',
+        'ALTER TABLE messenger_conversations ADD COLUMN lastFollowupAt DATETIME NULL;',
+        'ALTER TABLE messenger_conversations ADD COLUMN followupOptOut TINYINT(1) DEFAULT 0;'
+    ];
+    for (const colSql of convAlterColumns) {
+        try { await sequelize.query(colSql); } catch (e) {}
+    }
+
+    // مزامنة الجداول الجديدة للأوردرات والمتابعات
+    try {
+        await MessengerOrder.sync();
+        await OrderWebhookConfig.sync();
+        await FollowupSettings.sync();
+        await FollowupLog.sync();
+        console.log('✅ Orders & Followups tables synced successfully');
+    } catch (syncErr) {
+        console.error('Error syncing Orders & Followups tables:', syncErr);
+    }
 
     // مزامنة جدول حسابات الأدمن MessengerPageAccount
     try {
@@ -244,6 +277,11 @@ sequelize.sync().then(async () => {
         // Schedule Inactivity Summary every 1 minute
         setInterval(() => {
             checkInactivitySummary();
+        }, 60 * 1000);
+
+        // Schedule Messenger Followups Cycle every 1 minute
+        setInterval(() => {
+            runAllUsersFollowupsCycle();
         }, 60 * 1000);
     });
 }).catch(err => {

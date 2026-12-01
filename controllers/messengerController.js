@@ -12,6 +12,7 @@ import Message from '../models/Message.js';
 import { GoogleAuth } from 'google-auth-library';
 import { notifyControlGroup } from './botController.js';
 import { executeVertexAI } from '../services/queueService.js';
+import { recordAndDispatchOrder } from '../services/orderService.js';
 
 // تجميع الرسائل السريعة المتتالية في الماسنجر لنفس العميل قبل استدعاء الذكاء الاصطناعي
 const messengerAggregator = new Map();
@@ -111,20 +112,35 @@ export async function handleWebhook(req, res) {
                     continue;
                 }
                 
-                // استخراج المرفقات المدعومة (صور أو رسائل صوتية) وتجاهل أحداث القراءة والتسليم الفارغة
+                // استخراج المرفقات المدعومة (صور أو رسائل صوتية) وبيانات الإعلان (referral)
                 const rawAttachments = Array.isArray(event.message?.attachments) ? event.message.attachments : [];
                 const attachments = rawAttachments.filter(
                     att => (att.type === 'image' || att.type === 'audio') && att.payload?.url
                 );
+                const rawReferral = event.referral || event.postback?.referral || event.message?.referral || null;
+                const referralMeta = rawReferral ? {
+                    isAdReferral: rawReferral.source === 'ADS' || Boolean(rawReferral.ad_id) || Boolean(rawReferral.ads_context_data),
+                    referralSource: rawReferral.ad_id || rawReferral.ref || rawReferral.source || null
+                } : null;
 
-                if (!event.message?.text && !event.postback?.payload && !event.message?.quick_reply?.payload && attachments.length === 0) continue;
+                // لو الحدث مجرد referral من إعلان ممول بدون نص، نسجله في المحادثة ونكمّل
+                if (!event.message?.text && !event.postback?.payload && !event.message?.quick_reply?.payload && attachments.length === 0) {
+                    if (referralMeta && event.sender?.id) {
+                        MessengerConversation.findOne({ where: { pageId, senderId: event.sender.id } }).then(conv => {
+                            if (conv && referralMeta.isAdReferral) {
+                                conv.update({ isAdReferral: true, referralSource: referralMeta.referralSource || conv.referralSource }).catch(() => {});
+                            }
+                        }).catch(() => {});
+                    }
+                    continue;
+                }
 
                 const senderId = event.sender.id;
                 const messageText = event.message?.text || event.postback?.title || '';
                 const quickReplyPayload = event.message?.quick_reply?.payload || event.postback?.payload || null;
-                console.log(`💬 [Messenger] Message from ${senderId}: "${messageText}"${attachments.length ? ` [${attachments.length} attachment(s)]` : ''}${quickReplyPayload ? ` [Payload: ${quickReplyPayload}]` : ''}`);
+                console.log(`💬 [Messenger] Message from ${senderId}: "${messageText}"${attachments.length ? ` [${attachments.length} attachment(s)]` : ''}${referralMeta?.isAdReferral ? ' [AD REFERRAL]' : ''}${quickReplyPayload ? ` [Payload: ${quickReplyPayload}]` : ''}`);
 
-                processMessengerMessage(pageId, senderId, messageText, null, quickReplyPayload, attachments).catch(err => {
+                processMessengerMessage(pageId, senderId, messageText, null, quickReplyPayload, attachments, referralMeta).catch(err => {
                     console.error(`[Messenger] Error processing message from ${senderId}:`, err);
                 });
             }
@@ -419,7 +435,7 @@ async function fetchMediaAsInlineParts(attachments = []) {
     return parts;
 }
 
-function sanitizeReplyImages(images) {
+export function sanitizeReplyImages(images) {
     if (!Array.isArray(images)) return [];
     const publicRoot = path.resolve(process.cwd(), 'public');
     const clean = [];
@@ -477,25 +493,16 @@ function buildGeminiContents(history, currentParts) {
 
 async function handleMessengerOrderCompleted(userId, page, conversation, orderData) {
     try {
-        const summaryObj = {
-            pageId: page.pageId,
-            pageName: page.pageName,
-            senderId: conversation.senderId,
-            senderName: conversation.senderName,
-            completedAt: new Date().toISOString(),
-            ...orderData
-        };
-        await conversation.update({ summary: JSON.stringify(summaryObj) });
-        console.log(`🎉 [Messenger Order Completed] Page="${page.pageName}" Customer="${conversation.senderName}" (${conversation.senderId}):`, JSON.stringify(orderData));
+        await recordAndDispatchOrder({ userId, page, conversation, orderData });
     } catch (err) {
-        console.error('[Messenger Order Completed] Error saving order summary:', err.message);
+        console.error('[Messenger Order Completed] Error saving/dispatching order:', err.message);
     }
 }
 
 // ======================================================
 // الدالة الرئيسية لمعالجة الرسائل والرد عليها بالـ AI
 // ======================================================
-async function processMessengerMessage(pageId, senderId, messageText, commentId = null, quickReplyPayload = null, attachments = []) {
+async function processMessengerMessage(pageId, senderId, messageText, commentId = null, quickReplyPayload = null, attachments = [], referralMeta = null) {
     // 1. جيب بيانات الصفحة من قاعدة البيانات
     const page = await MessengerPage.findOne({ where: { [Op.or]: [{ pageId }, { instagramId: pageId }], isActive: true } });
     if (!page) {
@@ -526,12 +533,34 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
 
     try {
         // 2. اعمل أو حدّث بيانات الـ conversation
+        const nowTime = new Date();
         let [conversation, created] = await MessengerConversation.findOrCreate({
             where: { pageId, senderId },
-            defaults: { UserId: userId, pageId, senderId, messageCount: 0, is_handoff: false }
+            defaults: {
+                UserId: userId,
+                pageId,
+                senderId,
+                messageCount: 0,
+                is_handoff: false,
+                lastCustomerMessageAt: commentId ? null : nowTime,
+                isAdReferral: Boolean(referralMeta?.isAdReferral),
+                referralSource: referralMeta?.referralSource || null
+            }
         });
         if (!created) {
             await conversation.reload();
+            if (!commentId) {
+                const customerUpdate = {
+                    lastCustomerMessageAt: nowTime,
+                    followupCount: 0,
+                    followupOptOut: false
+                };
+                if (referralMeta?.isAdReferral) {
+                    customerUpdate.isAdReferral = true;
+                    if (referralMeta.referralSource) customerUpdate.referralSource = referralMeta.referralSource;
+                }
+                await conversation.update(customerUpdate);
+            }
         }
 
         // إذا كان الموظف قد تدخل، نوقف الرد
@@ -784,6 +813,10 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
                 }
             } else if (!commentId && validImages.length > 0) {
                 await executeWithFailover(pageId, (tok) => sendMessengerImages(senderId, validImages, tok));
+            }
+
+            if (finalReplyText || validImages.length > 0) {
+                await conversation.update({ lastBotReplyAt: new Date(), lastMessageAt: new Date() });
             }
 
             if (aiResult.order_completed && aiResult.order_data) {
