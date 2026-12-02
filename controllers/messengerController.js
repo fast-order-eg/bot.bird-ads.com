@@ -16,7 +16,7 @@ import { recordAndDispatchOrder } from '../services/orderService.js';
 
 // تجميع الرسائل السريعة المتتالية في الماسنجر لنفس العميل قبل استدعاء الذكاء الاصطناعي
 const messengerAggregator = new Map();
-const MESSENGER_AGGREGATION_DELAY_MS = 3200;
+const MESSENGER_AGGREGATION_DELAY_MS = 5500;
 
 function normalizeArabicText(text) {
     if (!text) return '';
@@ -788,34 +788,42 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
 
             const finalReplyText = cleanMarkdownLinks(aiResult.text || '');
             const validImages = sanitizeReplyImages(aiResult.images || []);
+            let deliveredOk = false;
 
             if (finalReplyText) {
-                // 8. احفظ رد الـ AI
-                await Message.create({
-                    UserId: userId,
-                    remoteJid: conversationId,
-                    role: 'model',
-                    content: finalReplyText
-                });
-
-                // 9. ابعت الرد للعميل على الماسنجر
+                // 8. ابعت الرد للعميل على الماسنجر أولاً وتأكد من عدم رفضه من ميتا
                 if (commentId) {
                     const privRes = await executeWithFailover(pageId, (tok) => sendPrivateReplyToComment(commentId, finalReplyText, tok));
-                    if (validImages.length > 0 && privRes?.recipient_id) {
+                    deliveredOk = Boolean(privRes && !privRes.error);
+                    if (deliveredOk && validImages.length > 0 && privRes?.recipient_id) {
                         await executeWithFailover(pageId, (tok) => sendMessengerImages(privRes.recipient_id, validImages, tok));
                     }
                 } else {
-                    await executeWithFailover(pageId, (tok) => sendMessengerReply(senderId, finalReplyText, tok));
-                    if (validImages.length > 0) {
+                    const sendRes = await executeWithFailover(pageId, (tok) => sendMessengerReply(senderId, finalReplyText, tok));
+                    deliveredOk = Boolean(sendRes && !sendRes.error);
+                    if (deliveredOk && validImages.length > 0) {
                         await new Promise(r => setTimeout(r, 600));
                         await executeWithFailover(pageId, (tok) => sendMessengerImages(senderId, validImages, tok));
+                    } else if (sendRes?.error?.error_subcode === 1893063) {
+                        console.warn(`🚫 [Messenger] Temporary Meta messaging restriction (1893063) for ${senderId} on page ${pageId}.`);
                     }
+                }
+
+                // 9. احفظ رد الـ AI فقط إذا تم الإرسال بنجاح لفيسبوك
+                if (deliveredOk) {
+                    await Message.create({
+                        UserId: userId,
+                        remoteJid: conversationId,
+                        role: 'model',
+                        content: finalReplyText
+                    });
                 }
             } else if (!commentId && validImages.length > 0) {
                 await executeWithFailover(pageId, (tok) => sendMessengerImages(senderId, validImages, tok));
+                deliveredOk = true;
             }
 
-            if (finalReplyText || validImages.length > 0) {
+            if (deliveredOk) {
                 await conversation.update({ lastBotReplyAt: new Date(), lastMessageAt: new Date() });
             }
 
