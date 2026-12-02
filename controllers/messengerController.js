@@ -18,6 +18,60 @@ import { recordAndDispatchOrder } from '../services/orderService.js';
 const messengerAggregator = new Map();
 const MESSENGER_AGGREGATION_DELAY_MS = 5500;
 
+// منظم سرعة الإرسال لكل صفحة (Per-Page Rate Limiter) لحماية الصفحات الجديدة وإعلانات الضغط العالي
+const PAGE_MIN_SEND_INTERVAL_MS = 1500;
+const THREAD_RESTRICTION_COOLDOWN_MS = 15 * 60 * 1000;
+const pageSendQueues = new Map();
+const pageLastSendAt = new Map();
+const pageBackoffUntil = new Map();
+const restrictedThreads = new Map();
+
+export function isThreadTemporarilyRestricted(pageId, senderId) {
+    if (!pageId || !senderId) return false;
+    const key = `${pageId}_${senderId}`;
+    const until = restrictedThreads.get(key);
+    if (!until) return false;
+    if (Date.now() >= until) {
+        restrictedThreads.delete(key);
+        return false;
+    }
+    return true;
+}
+
+export function markThreadRestricted(pageId, senderId) {
+    if (!pageId || !senderId) return;
+    restrictedThreads.set(`${pageId}_${senderId}`, Date.now() + THREAD_RESTRICTION_COOLDOWN_MS);
+}
+
+export function enqueuePageSend(pageId, taskFn) {
+    const key = String(pageId || 'default');
+    const prev = pageSendQueues.get(key) || Promise.resolve();
+
+    const next = prev.catch(() => {}).then(async () => {
+        const now = Date.now();
+        const backoff = pageBackoffUntil.get(key) || 0;
+        const lastSent = pageLastSendAt.get(key) || 0;
+        const waitUntil = Math.max(backoff, lastSent + PAGE_MIN_SEND_INTERVAL_MS);
+        if (waitUntil > now) {
+            await new Promise(r => setTimeout(r, waitUntil - now));
+        }
+        try {
+            return await taskFn();
+        } finally {
+            pageLastSendAt.set(key, Date.now());
+        }
+    });
+
+    const tail = next.then(() => {}, () => {});
+    pageSendQueues.set(key, tail);
+    tail.finally(() => {
+        if (pageSendQueues.get(key) === tail) {
+            pageSendQueues.delete(key);
+        }
+    });
+    return next;
+}
+
 function normalizeArabicText(text) {
     if (!text) return '';
     return String(text)
@@ -169,7 +223,8 @@ export async function getNextActiveAccount(pageId) {
 // ======================================================
 // دالة لتنفيذ عمليات المراسلة مع التبديل التلقائي وتوزيع الأحمال بالتساوي
 // ======================================================
-export async function executeWithFailover(pageId, apiFn) {
+export async function executeWithFailover(pageId, apiFn, options = {}) {
+    const runAttempt = (tok) => options.queued === false ? apiFn(tok) : enqueuePageSend(pageId, () => apiFn(tok));
     let accounts = [];
     try {
         accounts = await MessengerPageAccount.findAll({
@@ -195,13 +250,13 @@ export async function executeWithFailover(pageId, apiFn) {
             console.error(`[executeWithFailover] No access token found for page ${pageId}`);
             return { error: 'No access token available' };
         }
-        return await apiFn(page.accessToken);
+        return await runAttempt(page.accessToken);
     }
 
     let lastResult = null;
     for (const acc of accounts) {
         try {
-            const result = await apiFn(acc.accessToken);
+            const result = await runAttempt(acc.accessToken);
             lastResult = result;
 
             if (result && result.error) {
@@ -209,6 +264,14 @@ export async function executeWithFailover(pageId, apiFn) {
                 const errStr = JSON.stringify(err);
                 const isCheckpoint = errStr.includes('checkpoint') || (err.code === 190 && err.error_subcode === 459) || errStr.includes('You cannot access the app');
                 const isTokenExpired = err.code === 190;
+
+                if (err.error_subcode === 1893063 && options.senderId) {
+                    markThreadRestricted(pageId, options.senderId);
+                }
+                if (err.code === 4 || err.code === 32 || err.code === 613 || err.code === 17) {
+                    pageBackoffUntil.set(String(pageId), Date.now() + 45000);
+                    console.warn(`⏳ [Messenger Rate Limit] Page ${pageId} backed off 45s (code ${err.code}).`);
+                }
 
                 if (isCheckpoint) {
                     console.error(`🚨 [Account Checkpoint] الحساب "${acc.fbUserName}" (${acc.fbUserId}) اتقفل سيلفي/تحقق. يتم استبعاده وتجربة الحساب التالي...`);
@@ -563,9 +626,13 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
             }
         }
 
-        // إذا كان الموظف قد تدخل، نوقف الرد
+        // إذا كان الموظف قد تدخل أو المحادثة في فترة تهدئة مؤقتة من ميتا، نوقف الرد
         if (conversation.is_handoff) {
             console.log(`⏸️ [Takeover] AI is paused for ${senderId}. Skipping reply.`);
+            return;
+        }
+        if (!commentId && isThreadTemporarilyRestricted(pageId, senderId)) {
+            console.log(`⏸️ [Messenger Cooldown] Thread ${senderId} on page ${pageId} is cooling down after Meta 1893063.`);
             return;
         }
 
@@ -595,9 +662,9 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
         if (page.replyMode === 'fixed' && isRequestingImages) {
             if (fixedImages.length > 0) {
                 console.log(`📸 [Fixed Images] Sending ${fixedImages.length} images to ${senderId}`);
-                await executeWithFailover(pageId, (tok) => sendMessengerImages(senderId, fixedImages, tok));
+                await sendMessengerImagesQueued(pageId, senderId, fixedImages);
             } else {
-                await executeWithFailover(pageId, (tok) => sendMessengerReply(senderId, 'عفواً، لا توجد صور إضافية متوفرة حالياً.', tok));
+                await executeWithFailover(pageId, (tok) => sendMessengerReply(senderId, 'عفواً، لا توجد صور إضافية متوفرة حالياً.', tok), { senderId });
             }
             await conversation.update({ messageCount: conversation.messageCount + 1, lastMessageAt: new Date() });
             return;
@@ -796,14 +863,13 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
                     const privRes = await executeWithFailover(pageId, (tok) => sendPrivateReplyToComment(commentId, finalReplyText, tok));
                     deliveredOk = Boolean(privRes && !privRes.error);
                     if (deliveredOk && validImages.length > 0 && privRes?.recipient_id) {
-                        await executeWithFailover(pageId, (tok) => sendMessengerImages(privRes.recipient_id, validImages, tok));
+                        await sendMessengerImagesQueued(pageId, privRes.recipient_id, validImages);
                     }
                 } else {
-                    const sendRes = await executeWithFailover(pageId, (tok) => sendMessengerReply(senderId, finalReplyText, tok));
+                    const sendRes = await executeWithFailover(pageId, (tok) => sendMessengerReply(senderId, finalReplyText, tok), { senderId });
                     deliveredOk = Boolean(sendRes && !sendRes.error);
                     if (deliveredOk && validImages.length > 0) {
-                        await new Promise(r => setTimeout(r, 600));
-                        await executeWithFailover(pageId, (tok) => sendMessengerImages(senderId, validImages, tok));
+                        await sendMessengerImagesQueued(pageId, senderId, validImages);
                     } else if (sendRes?.error?.error_subcode === 1893063) {
                         console.warn(`🚫 [Messenger] Temporary Meta messaging restriction (1893063) for ${senderId} on page ${pageId}.`);
                     }
@@ -819,7 +885,7 @@ async function processMessengerMessage(pageId, senderId, messageText, commentId 
                     });
                 }
             } else if (!commentId && validImages.length > 0) {
-                await executeWithFailover(pageId, (tok) => sendMessengerImages(senderId, validImages, tok));
+                await sendMessengerImagesQueued(pageId, senderId, validImages);
                 deliveredOk = true;
             }
 
@@ -1065,6 +1131,15 @@ export async function sendMessengerImages(recipientId, images, accessToken) {
         if (i < images.length - 1) {
             await new Promise(r => setTimeout(r, 1200)); // فاصل ثانية بين كل صورة
         }
+    }
+}
+
+export async function sendMessengerImagesQueued(pageId, senderId, images) {
+    if (!Array.isArray(images) || images.length === 0) return;
+    for (const img of images) {
+        if (isThreadTemporarilyRestricted(pageId, senderId)) break;
+        const res = await executeWithFailover(pageId, (tok) => sendMessengerImage(senderId, img, tok), { senderId });
+        if (res?.error?.error_subcode === 1893063) break;
     }
 }
 

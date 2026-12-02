@@ -8,8 +8,9 @@ import Message from '../models/Message.js';
 import {
     executeWithFailover,
     sendMessengerReply,
-    sendMessengerImages,
-    sanitizeReplyImages
+    sendMessengerImagesQueued,
+    sanitizeReplyImages,
+    isThreadTemporarilyRestricted
 } from '../controllers/messengerController.js';
 
 export const FOLLOWUP_PRESETS = {
@@ -196,10 +197,13 @@ export function evaluateConversationEligibility(conv, settings, now = new Date()
 }
 
 export async function dispatchSingleFollowup(conv, settings, step, mode) {
+    if (isThreadTemporarilyRestricted(conv.pageId, conv.senderId)) {
+        return { ok: false, error: 'المحادثة في فترة تهدئة مؤقتة من ميتا' };
+    }
     const finalText = formatFollowupMessage(step.text, conv.senderName);
     const validImages = sanitizeReplyImages(step.images || []);
 
-    const sendRes = await executeWithFailover(conv.pageId, (tok) => sendMessengerReply(conv.senderId, finalText, tok));
+    const sendRes = await executeWithFailover(conv.pageId, (tok) => sendMessengerReply(conv.senderId, finalText, tok), { senderId: conv.senderId });
     const fbError = sendRes?.error;
 
     if (!sendRes || fbError) {
@@ -230,8 +234,7 @@ export async function dispatchSingleFollowup(conv, settings, step, mode) {
     }
 
     if (validImages.length > 0) {
-        await new Promise(r => setTimeout(r, 500));
-        await executeWithFailover(conv.pageId, (tok) => sendMessengerImages(conv.senderId, validImages, tok));
+        await sendMessengerImagesQueued(conv.pageId, conv.senderId, validImages);
     }
 
     // حفظ رسالة المتابعة في سجل المحادثة بدون تعديل lastCustomerMessageAt
