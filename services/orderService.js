@@ -3,32 +3,32 @@ import MessengerOrder from '../models/MessengerOrder.js';
 import OrderWebhookConfig from '../models/OrderWebhookConfig.js';
 import MessengerConversation from '../models/MessengerConversation.js';
 
-// جدول المحافظات الرسمي المطابق لمتجر Dejastore على أوردر سيف (24 محافظة مفعلة)
+// جدول المحافظات الرسمي المطابق لمتجر Dejastore على أوردر سيف (24 محافظة يشملها الشحن)
 export const DEFAULT_ORDERSAIF_GOVERNORATES = [
-    { id: 1518, name: 'القاهرة', price: 65 },
-    { id: 1519, name: 'الجيزة', price: 65 },
-    { id: 1520, name: 'الإسكندرية', price: 75 },
-    { id: 1521, name: 'البحيرة', price: 75 },
-    { id: 1522, name: 'الغربية', price: 75 },
-    { id: 1523, name: 'كفر الشيخ', price: 75 },
-    { id: 1524, name: 'المنوفية', price: 75 },
-    { id: 1525, name: 'القليوبية', price: 75 },
-    { id: 1526, name: 'الشرقية', price: 75 },
-    { id: 1527, name: 'دمياط', price: 75 },
-    { id: 1528, name: 'بورسعيد', price: 75 },
-    { id: 1529, name: 'الإسماعيلية', price: 75 },
-    { id: 1530, name: 'السويس', price: 75 },
-    { id: 1531, name: 'مطروح', price: 75 },
-    { id: 1532, name: 'الدقهلية', price: 75 },
-    { id: 1533, name: 'المنيا', price: 85 },
-    { id: 1534, name: 'بني سويف', price: 85 },
-    { id: 1535, name: 'الفيوم', price: 85 },
-    { id: 1536, name: 'أسيوط', price: 85 },
-    { id: 1537, name: 'سوهاج', price: 85 },
-    { id: 1538, name: 'قنا', price: 85 },
-    { id: 1539, name: 'الأقصر', price: 85 },
-    { id: 1540, name: 'أسوان', price: 85 },
-    { id: 1541, name: 'البحر الأحمر', price: 85 }
+    { id: 1518, name: 'القاهرة', price: 60 },
+    { id: 1519, name: 'الجيزة', price: 60 },
+    { id: 1520, name: 'الإسكندرية', price: 60 },
+    { id: 1521, name: 'البحيرة', price: 60 },
+    { id: 1522, name: 'الغربية', price: 60 },
+    { id: 1523, name: 'كفر الشيخ', price: 60 },
+    { id: 1524, name: 'المنوفية', price: 60 },
+    { id: 1525, name: 'القليوبية', price: 60 },
+    { id: 1526, name: 'الشرقية', price: 60 },
+    { id: 1527, name: 'دمياط', price: 60 },
+    { id: 1528, name: 'بورسعيد', price: 60 },
+    { id: 1529, name: 'الإسماعيلية', price: 60 },
+    { id: 1530, name: 'السويس', price: 60 },
+    { id: 1531, name: 'مطروح', price: 110 },
+    { id: 1532, name: 'الدقهلية', price: 60 },
+    { id: 1533, name: 'المنيا', price: 75 },
+    { id: 1534, name: 'بني سويف', price: 75 },
+    { id: 1535, name: 'الفيوم', price: 75 },
+    { id: 1536, name: 'أسيوط', price: 75 },
+    { id: 1537, name: 'سوهاج', price: 75 },
+    { id: 1538, name: 'قنا', price: 75 },
+    { id: 1539, name: 'الأقصر', price: 75 },
+    { id: 1540, name: 'أسوان', price: 75 },
+    { id: 1541, name: 'البحر الأحمر', price: 110 }
 ];
 
 const govCache = {
@@ -381,7 +381,7 @@ export async function testOrderWebhook(userId, testOrderInput = {}, overrideConf
             : parseJsonArraySafe(testOrderInput.codes || '51, 85');
         const qty = Number(testOrderInput.quantity) || codes.length || 2;
         const productsPrice = Number(testOrderInput.productsPrice ?? 380);
-        const shippingPrice = Number(testOrderInput.shippingPrice ?? 65);
+        const shippingPrice = Number(testOrderInput.shippingPrice ?? 60);
 
         fakeOrRealOrder = {
             id: 0,
